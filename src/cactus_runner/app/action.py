@@ -17,6 +17,7 @@ from cactus_runner.models import (
     ActiveTestProcedure,
     ClientCertificateType,
     ForcedResponseStatusOverride,
+    LinkHrefOverride,
     Listener,
     ProxyRouteOverride,
     RunnerState,
@@ -481,6 +482,32 @@ def action_force_response_status(
     )
 
 
+def action_rewrite_xml_namespaces(
+    resolved_parameters: dict[str, Any], active_test_procedure: ActiveTestProcedure
+) -> None:
+    namespace_prefixes: dict[str, str] = {
+        k: resolved_parameters[k] for k in ("sep2", "csipaus") if resolved_parameters.get(k) is not None
+    }
+    if len(set(namespace_prefixes.values())) != len(namespace_prefixes):
+        raise ValueError(f"sep2 and csipaus must use different prefixes. Got {namespace_prefixes}")
+
+    active_test_procedure.namespace_prefixes = namespace_prefixes
+
+
+def action_override_link_href(resolved_parameters: dict[str, Any], active_test_procedure: ActiveTestProcedure) -> None:
+    link: str = resolved_parameters["link"]  # Mandatory param
+    href: str = resolved_parameters["href"]  # Mandatory param
+
+    # Look for an override to update
+    for override in active_test_procedure.link_href_overrides:
+        if override.link == link:
+            logger.info(f"Updating link href override '{link}' from '{override.href}' to '{href}'")
+            override.href = href
+            return
+
+    active_test_procedure.link_href_overrides.append(LinkHrefOverride(link=link, href=href))
+
+
 async def apply_action(  # noqa: C901
     action: Action,
     runner_state: RunnerState,
@@ -552,6 +579,12 @@ async def apply_action(  # noqa: C901
                 return
             case "force-response-status":
                 action_force_response_status(resolved_parameters, active_test_procedure)
+                return
+            case "rewrite-xml-namespaces":
+                action_rewrite_xml_namespaces(resolved_parameters, active_test_procedure)
+                return
+            case "override-link-href":
+                action_override_link_href(resolved_parameters, active_test_procedure)
                 return
 
     except Exception as exc:
