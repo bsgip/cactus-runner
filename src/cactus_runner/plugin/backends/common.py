@@ -556,6 +556,22 @@ class RunnerBackend(Protocol):
         """
         ...
 
+    async def rewrite_proxied_response_body(
+        self, body: bytes, namespace_prefixes: dict[str, str], link_hrefs: dict[str, str]
+    ) -> bytes:
+        """Rewrites a proxied application/sep+xml response body from the utility server. The result must be
+        semantically identical XML except that:
+
+        - namespace_prefixes: The sep2 / CSIP-Aus namespaces (keyed by "sep2" / "csipaus") use these prefixes. A key
+          that's not present should be left as is. Namespace URIs must NOT change.
+        - link_hrefs: Every link element with this local name (eg: "ConnectionPointLink") has its href replaced with
+          the value (already a complete href as the client should see it).
+
+        Only called for tests using the rewrite-xml-namespaces / override-link-href actions. Implementations can rely
+        on how their own server serialises XML. Raise NotImplementedError if unsupported.
+        """
+        ...
+
     async def get_end_device_metadata(self) -> EndDeviceMetadata | None:
         """Called as part of getting the runner status.
 

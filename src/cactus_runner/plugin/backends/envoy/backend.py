@@ -1,5 +1,6 @@
 import itertools
 import logging
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Literal
@@ -52,6 +53,9 @@ from cactus_runner.plugin.backends.envoy.resolver import EnvoyResolver
 from cactus_runner.plugin.backends.models import FinalSerializableReportingData, RunnerBackendTestContext
 
 logger = logging.getLogger(__name__)
+
+SEP2_DEFAULT_NAMESPACE = b'xmlns="urn:ieee:std:2030.5:ns"'
+UNPREFIXED_TAG = re.compile(rb"<(/?)([A-Za-z_][\w.-]*)(?=[\s/>])")  # Matches <Foo or </Foo but not <ns:Foo or <?xml
 
 
 async def _get_active_site_with_der(session: AsyncSession) -> Site | None:
@@ -688,6 +692,31 @@ class EnvoyBackend(RunnerBackend):
             scoped_site_id=f"{scoped_site_id}" if scoped_site_id is not None else None,
             resource_id=f"{resource_id}" if resource_id is not None else None,
         )
+
+    async def rewrite_proxied_response_body(
+        self, body: bytes, namespace_prefixes: dict[str, str], link_hrefs: dict[str, str]
+    ) -> bytes:
+        """Envoy always serialises with every namespace declared on the root, sep2 as the default namespace and
+        CSIP-Aus as "csipaus" (xsi:type is only used in notifications) so simple text substitution is enough."""
+        csipaus = namespace_prefixes.get("csipaus")
+        if csipaus:
+            prefix = csipaus.encode()
+            body = body.replace(b"xmlns:csipaus=", b"xmlns:" + prefix + b"=")
+            body = body.replace(b"<csipaus:", b"<" + prefix + b":").replace(b"</csipaus:", b"</" + prefix + b":")
+
+        sep2 = namespace_prefixes.get("sep2")
+        if sep2:
+            prefix = sep2.encode()
+            body = UNPREFIXED_TAG.sub(rb"<\g<1>" + prefix + rb":\g<2>", body)
+            body = body.replace(
+                SEP2_DEFAULT_NAMESPACE, SEP2_DEFAULT_NAMESPACE.replace(b"xmlns=", b"xmlns:" + prefix + b"=")
+            )
+
+        for link, href in link_hrefs.items():
+            link_href_attr = re.compile(rb"(<(?:[\w.-]+:)?" + re.escape(link.encode()) + rb'\s[^>]*?\bhref=")[^"]*')
+            body = link_href_attr.sub(rb"\g<1>" + href.encode().replace(b"\\", rb"\\"), body)
+
+        return body
 
     async def get_end_device_metadata(self) -> EndDeviceMetadata | None:
         """Constructs and returns the current EndDeviceMetadata to be used in a status payload."""
