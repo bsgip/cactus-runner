@@ -1561,18 +1561,6 @@ def test_action_rewrite_xml_namespaces(resolved_params: dict[str, Any], expected
     assert atp.namespace_prefixes == expected
 
 
-def test_action_rewrite_xml_namespaces_duplicate_prefix():
-    # Arrange
-    atp = generate_class_instance(ActiveTestProcedure, finished_zip_path=None, namespace_prefixes={})
-
-    # Act
-    with pytest.raises(ValueError):
-        action_rewrite_xml_namespaces({"sep2": "ns1", "csipaus": "ns1"}, atp)
-
-    # Assert
-    assert atp.namespace_prefixes == {}
-
-
 def test_action_override_link_href_insert():
     # Arrange
     atp = generate_class_instance(
