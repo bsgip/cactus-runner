@@ -32,9 +32,11 @@ from cactus_runner.app.action import (
     action_edev_registration_links,
     action_enable_steps,
     action_force_response_status,
+    action_override_link_href,
     action_register_end_device,
     action_remove_function_set_assignment,
     action_remove_steps,
+    action_rewrite_xml_namespaces,
     action_set_comms_rate,
     action_set_default_der_control,
     apply_action,
@@ -45,6 +47,7 @@ from cactus_runner.models import (
     ActiveTestProcedure,
     ClientCertificateType,
     ForcedResponseStatusOverride,
+    LinkHrefOverride,
     Listener,
     ProxyRouteOverride,
     ResourceAnnotations,
@@ -79,6 +82,8 @@ ACTION_TYPE_TO_HANDLER: dict[str, str | None] = {
     "create-wellknown-route": None,  # Not supported in v1.2
     "add-proxy-route": "action_add_proxy_route",  # Not supported in v1.2
     "force-response-status": "action_force_response_status",
+    "rewrite-xml-namespaces": "action_rewrite_xml_namespaces",
+    "override-link-href": "action_override_link_href",
 }
 
 
@@ -1534,3 +1539,77 @@ def test_action_force_response_status_update():
     assert updated.status == 200
     assert updated.retry_after_seconds is None
     assert updated.expires_at is None
+
+
+@pytest.mark.parametrize(
+    "resolved_params, expected",
+    [
+        ({}, {}),
+        ({"sep2": "ns1", "csipaus": "ns2"}, {"sep2": "ns1", "csipaus": "ns2"}),
+        ({"csipaus": "ns2"}, {"csipaus": "ns2"}),
+        ({"sep2": None, "csipaus": "ns2"}, {"csipaus": "ns2"}),
+    ],
+)
+def test_action_rewrite_xml_namespaces(resolved_params: dict[str, Any], expected: dict[str, str]):
+    # Arrange
+    atp = generate_class_instance(ActiveTestProcedure, finished_zip_path=None, namespace_prefixes={"sep2": "old"})
+
+    # Act
+    action_rewrite_xml_namespaces(resolved_params, atp)
+
+    # Assert - always replaces (never merges with) whatever was previously set
+    assert atp.namespace_prefixes == expected
+
+
+def test_action_rewrite_xml_namespaces_duplicate_prefix():
+    # Arrange
+    atp = generate_class_instance(ActiveTestProcedure, finished_zip_path=None, namespace_prefixes={})
+
+    # Act
+    with pytest.raises(ValueError):
+        action_rewrite_xml_namespaces({"sep2": "ns1", "csipaus": "ns1"}, atp)
+
+    # Assert
+    assert atp.namespace_prefixes == {}
+
+
+def test_action_override_link_href_insert():
+    # Arrange
+    atp = generate_class_instance(
+        ActiveTestProcedure,
+        finished_zip_path=None,
+        link_href_overrides=[LinkHrefOverride("EndDeviceListLink", "/abc")],
+    )
+
+    # Act
+    action_override_link_href({"link": "ConnectionPointLink", "href": "/def"}, atp)
+
+    # Assert
+    assert_list_type(LinkHrefOverride, atp.link_href_overrides, count=2)
+    assert [(o.link, o.href) for o in atp.link_href_overrides] == [
+        ("EndDeviceListLink", "/abc"),
+        ("ConnectionPointLink", "/def"),
+    ]
+
+
+def test_action_override_link_href_update():
+    """Specifying an existing link updates its href rather than adding a duplicate"""
+    # Arrange
+    atp = generate_class_instance(
+        ActiveTestProcedure,
+        finished_zip_path=None,
+        link_href_overrides=[
+            LinkHrefOverride("EndDeviceListLink", "/abc"),
+            LinkHrefOverride("ConnectionPointLink", "/def"),
+        ],
+    )
+
+    # Act
+    action_override_link_href({"link": "ConnectionPointLink", "href": "/ghi"}, atp)
+
+    # Assert
+    assert_list_type(LinkHrefOverride, atp.link_href_overrides, count=2)
+    assert [(o.link, o.href) for o in atp.link_href_overrides] == [
+        ("EndDeviceListLink", "/abc"),
+        ("ConnectionPointLink", "/ghi"),
+    ]
