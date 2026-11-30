@@ -123,6 +123,14 @@ class ForcedResponseStatusOverride:
 
 
 @dataclass
+class LinkHrefOverride:
+    """Replaces the href of matching link elements in proxied responses"""
+
+    link: str  # The local name of the link element to match eg: ConnectionPointLink (any namespace)
+    href: str  # The replacement href - sans any MOUNT_PREFIX (same as ProxyRouteOverride.route)
+
+
+@dataclass
 class ActiveTestProcedure:
     name: str
     definition: TestProcedure
@@ -152,6 +160,8 @@ class ActiveTestProcedure:
     random_values: RandomValues = field(default_factory=RandomValues)
     proxy_route_overrides: list[ProxyRouteOverride] = field(default_factory=list)
     forced_response_status_overrides: list[ForcedResponseStatusOverride] = field(default_factory=list)
+    namespace_prefixes: dict[str, str] = field(default_factory=dict)  # Keyed by "sep2" / "csipaus". Empty = no rewrite
+    link_href_overrides: list[LinkHrefOverride] = field(default_factory=list)
     warnings: dict[str, WarningEntry] = field(default_factory=dict)
 
     def is_finished(self) -> bool:
