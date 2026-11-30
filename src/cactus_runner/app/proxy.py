@@ -3,9 +3,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from aiohttp import client, web
+from envoy.server.api.response import SEP_XML_MIME
 from multidict import CIMultiDict
 
+from cactus_runner.app.env import ENVOY_PROXY_PREFIX, MOUNT_POINT
+from cactus_runner.app.uri import uri_path_join
 from cactus_runner.models import ActiveTestProcedure, ForcedResponseStatusOverride
+from cactus_runner.plugin.backends.common import RunnerBackend
 
 
 @dataclass
@@ -46,7 +50,11 @@ def find_active_forced_response_status_override(
 
 
 async def proxy_request(
-    request: web.Request, remote_url: str, relative_url: str, active_test_procedure: ActiveTestProcedure
+    request: web.Request,
+    remote_url: str,
+    relative_url: str,
+    active_test_procedure: ActiveTestProcedure,
+    backend: RunnerBackend,
 ) -> ProxyResult:
     request_body = await request.read()
     request_headers = request.headers.copy()
@@ -68,6 +76,25 @@ async def proxy_request(
         response = web.Response(status=http.HTTPStatus.INTERNAL_SERVER_ERROR, body="COMMS DISABLED")
     else:
         response = await do_proxy(request_method, request_headers, remote_url, request_body)
+
+        # Rewrite the utility server's XML (eg: different namespace prefixes) if the test procedure has asked for it
+        if (
+            (active_test_procedure.namespace_prefixes or active_test_procedure.link_href_overrides)
+            and 200 <= response.status < 300
+            and response.content_type == SEP_XML_MIME
+            and isinstance(response.body, bytes)
+            and response.body
+        ):
+            link_hrefs = {
+                o.link: uri_path_join(MOUNT_POINT, ENVOY_PROXY_PREFIX, o.href)
+                for o in active_test_procedure.link_href_overrides
+            }
+            body = await backend.rewrite_proxied_response_body(
+                response.body, active_test_procedure.namespace_prefixes, link_hrefs
+            )
+            headers = response.headers.copy()
+            headers.popall("Content-Length", None)  # It was copied from the original response so will be wrong now
+            response = web.Response(headers=headers, status=response.status, body=body)
 
     return ProxyResult(
         uri=remote_url,
