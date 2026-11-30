@@ -187,7 +187,6 @@ Checks inspect backend state and compare it against test definitions:
 | **Subscriptions** | `get_subscription(id)`<br>`get_subscriptions(aggregator_client_id)`<br>`get_notification_logs()` | Fetches registered pub/sub subscriptions and logs of push notifications transmitted to clients. |
 | **Configuration** | `get_runtime_config()` | Returns current backend runtime settings. |
 | **Parsing** | `parse_subscription_href(href)` | Parses a subscription resource URI into a typed [SubscriptionHref](src/cactus_runner/plugin/dtos/subscriptions.py) (resolving resource type, site ID, resource ID). |
-| **Proxied responses** | `rewrite_proxied_response_body(body, namespace_prefixes, link_hrefs)` | Only used by tests with the `rewrite-xml-namespaces` / `override-link-href` actions. Returns the server's `application/sep+xml` body re-prefixed and/or with link hrefs replaced, otherwise semantically identical. Implementations can rely on their own server's serialisation (Envoy's uses plain text substitution). Raise `NotImplementedError` if unsupported. |
 
 ---
 

@@ -485,13 +485,9 @@ def action_force_response_status(
 def action_rewrite_xml_namespaces(
     resolved_parameters: dict[str, Any], active_test_procedure: ActiveTestProcedure
 ) -> None:
-    namespace_prefixes: dict[str, str] = {
+    active_test_procedure.namespace_prefixes = {
         k: resolved_parameters[k] for k in ("sep2", "csipaus") if resolved_parameters.get(k) is not None
     }
-    if len(set(namespace_prefixes.values())) != len(namespace_prefixes):
-        raise ValueError(f"sep2 and csipaus must use different prefixes. Got {namespace_prefixes}")
-
-    active_test_procedure.namespace_prefixes = namespace_prefixes
 
 
 def action_override_link_href(resolved_parameters: dict[str, Any], active_test_procedure: ActiveTestProcedure) -> None:

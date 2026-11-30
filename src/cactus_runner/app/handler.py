@@ -779,7 +779,6 @@ async def proxied_request_handler(request: web.Request) -> web.Response:
             remote_url=remote_url,
             relative_url=relative_url,
             active_test_procedure=active_test_procedure,
-            backend=backend,
         )
 
         # Fire "after request" event trigger (only if an event didn't handle the before event)

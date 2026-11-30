@@ -4,12 +4,15 @@ from datetime import UTC, datetime
 
 from aiohttp import client, web
 from envoy.server.api.response import SEP_XML_MIME
+from lxml import etree
 from multidict import CIMultiDict
 
+from cactus_runner import CSIP_AUS_VERSION_URI
 from cactus_runner.app.env import ENVOY_PROXY_PREFIX, MOUNT_POINT
 from cactus_runner.app.uri import uri_path_join
 from cactus_runner.models import ActiveTestProcedure, ForcedResponseStatusOverride
-from cactus_runner.plugin.backends.common import RunnerBackend
+
+SEP2_NAMESPACE = "urn:ieee:std:2030.5:ns"
 
 
 @dataclass
@@ -49,12 +52,34 @@ def find_active_forced_response_status_override(
     return None
 
 
+def rewrite_sep_xml(body: bytes, namespace_prefixes: dict[str, str], link_hrefs: dict[str, str]) -> bytes:
+    """Re-serialises body (semantically unchanged) with namespace_prefixes (keyed by "sep2" / "csipaus") declared on
+    the root element and the href of every link element with a local name in link_hrefs replaced."""
+    source = etree.fromstring(body)
+    uris = {"sep2": SEP2_NAMESPACE, "csipaus": CSIP_AUS_VERSION_URI}
+    new_prefixes = {uris[k]: prefix for k, prefix in namespace_prefixes.items()}
+    nsmap = {p: u for p, u in source.nsmap.items() if u not in new_prefixes} | {p: u for u, p in new_prefixes.items()}
+
+    def copy(element: etree._Element, parent: etree._Element | None) -> etree._Element:
+        if parent is None:
+            # lxml-stubs omit the None (default namespace) key that lxml itself accepts
+            new = etree.Element(element.tag, element.attrib, nsmap=nsmap)  # ty: ignore[invalid-argument-type]
+        else:
+            new = etree.SubElement(parent, element.tag, element.attrib)
+        new.text, new.tail = element.text, element.tail
+        for child in element:
+            copy(child, new)
+        return new
+
+    root = copy(source, None)
+    for link, href in link_hrefs.items():
+        for element in root.iter(f"{{*}}{link}"):
+            element.set("href", href)
+    return etree.tostring(root)
+
+
 async def proxy_request(
-    request: web.Request,
-    remote_url: str,
-    relative_url: str,
-    active_test_procedure: ActiveTestProcedure,
-    backend: RunnerBackend,
+    request: web.Request, remote_url: str, relative_url: str, active_test_procedure: ActiveTestProcedure
 ) -> ProxyResult:
     request_body = await request.read()
     request_headers = request.headers.copy()
@@ -89,9 +114,7 @@ async def proxy_request(
                 o.link: uri_path_join(MOUNT_POINT, ENVOY_PROXY_PREFIX, o.href)
                 for o in active_test_procedure.link_href_overrides
             }
-            body = await backend.rewrite_proxied_response_body(
-                response.body, active_test_procedure.namespace_prefixes, link_hrefs
-            )
+            body = rewrite_sep_xml(response.body, active_test_procedure.namespace_prefixes, link_hrefs)
             headers = response.headers.copy()
             headers.popall("Content-Length", None)  # It was copied from the original response so will be wrong now
             response = web.Response(headers=headers, status=response.status, body=body)
