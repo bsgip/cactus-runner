@@ -3,9 +3,10 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
+from assertical.fake.generator import generate_class_instance
 
 from cactus_runner.app import proxy
-from cactus_runner.models import ActiveTestProcedure, ForcedResponseStatusOverride
+from cactus_runner.models import ActiveTestProcedure, ForcedResponseStatusOverride, LinkHrefOverride
 
 
 @pytest.mark.asyncio
@@ -215,3 +216,105 @@ def test_find_active_forced_response_status_override(route, expires_offset, rela
         assert result is overrides[0]
     else:
         assert result is None
+
+
+def mock_envoy_response(mocker, status: int, content_type: str, body: bytes) -> None:
+    mock_client_request = mocker.patch("aiohttp.client.request")
+    mock_client_request.return_value.__aenter__.return_value.status = status
+    mock_client_request.return_value.__aenter__.return_value.read.return_value = body
+    mock_client_request.return_value.__aenter__.return_value.headers = {
+        "Content-Type": content_type,
+        "Content-Length": str(len(body)),
+    }
+
+
+def mock_proxied_request() -> MagicMock:
+    request = MagicMock()
+    request.read = AsyncMock(return_value=b"")
+    request.method = "GET"
+    return request
+
+
+@pytest.mark.asyncio
+async def test_proxy_request_rewrites_response_body(mocker):
+    """The body is rewritten and the (now stale) Content-Length header isn't copied across"""
+    # Arrange
+    mock_envoy_response(
+        mocker,
+        200,
+        "application/sep+xml",
+        b'<EndDevice xmlns="urn:ieee:std:2030.5:ns" xmlns:csipaus="https://csipaus.org/ns" href="/edev/1">'
+        b'<csipaus:ConnectionPointLink href="/edev/1/cp"/></EndDevice>',
+    )
+    active_test_procedure = generate_class_instance(
+        ActiveTestProcedure,
+        finished_zip_path=None,
+        communications_disabled=False,
+        forced_response_status_overrides=[],
+        namespace_prefixes={"sep2": "ns1"},
+        link_href_overrides=[LinkHrefOverride("ConnectionPointLink", "/abc")],
+    )
+    mocker.patch("cactus_runner.app.proxy.MOUNT_POINT", "/mount")
+    mocker.patch("cactus_runner.app.proxy.ENVOY_PROXY_PREFIX", "/envoy")
+
+    # Act
+    proxy_result = await proxy.proxy_request(
+        request=mock_proxied_request(),
+        remote_url="http://example.com/edev/1",
+        relative_url="/edev/1",
+        active_test_procedure=active_test_procedure,
+    )
+
+    # Assert
+    assert proxy_result.response.status == 200
+    assert proxy_result.response.body == (
+        b'<ns1:EndDevice xmlns:csipaus="https://csipaus.org/ns" xmlns:ns1="urn:ieee:std:2030.5:ns" href="/edev/1">'
+        b'<csipaus:ConnectionPointLink href="/mount/envoy/abc"/></ns1:EndDevice>'
+    )
+    assert proxy_result.response.content_type == "application/sep+xml"
+    assert "Content-Length" not in proxy_result.response.headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "namespace_prefixes, link_href_overrides, status, content_type, body",
+    [
+        ({}, [], 200, "application/sep+xml", b"<EndDevice/>"),  # Nothing to rewrite
+        ({"sep2": "ns1"}, [], 404, "application/sep+xml", b"<Error/>"),
+        ({"sep2": "ns1"}, [], 201, "text/plain", b"abc"),
+        ({}, [LinkHrefOverride("ConnectionPointLink", "/abc")], 204, "application/sep+xml", b""),
+    ],
+)
+async def test_proxy_request_does_not_rewrite_response_body(
+    mocker,
+    namespace_prefixes: dict[str, str],
+    link_href_overrides: list[LinkHrefOverride],
+    status: int,
+    content_type: str,
+    body: bytes,
+):
+    # Arrange
+    mock_envoy_response(mocker, status, content_type, body)
+    active_test_procedure = generate_class_instance(
+        ActiveTestProcedure,
+        finished_zip_path=None,
+        communications_disabled=False,
+        forced_response_status_overrides=[],
+        namespace_prefixes=namespace_prefixes,
+        link_href_overrides=link_href_overrides,
+    )
+    mock_rewrite = mocker.patch("cactus_runner.app.proxy.rewrite_sep_xml")
+
+    # Act
+    proxy_result = await proxy.proxy_request(
+        request=mock_proxied_request(),
+        remote_url="http://example.com/edev/1",
+        relative_url="/edev/1",
+        active_test_procedure=active_test_procedure,
+    )
+
+    # Assert
+    mock_rewrite.assert_not_called()
+    assert proxy_result.response.status == status
+    assert proxy_result.response.body == body
+    assert proxy_result.response.headers["Content-Length"] == str(len(body))
