@@ -137,6 +137,9 @@ def create_app() -> web.Application:
     # For manual 'proceed' signal sent from UI
     app.router.add_route("GET", uri_path_join(MOUNT_POINT, uri.Proceed), handler.proceed_handler)
 
+    # For manually injected actions (independent of the test procedure steps) sent from UI
+    app.router.add_route("POST", uri_path_join(MOUNT_POINT, uri.ManualAction), handler.manual_action_handler)
+
     # For the well-known file route - must ALWAYS be accessible via root path
     app.router.add_route("GET", uri.CSIPAusWellKnown, handler.csipaus_wellknown_handler)
 

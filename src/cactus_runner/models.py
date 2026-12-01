@@ -8,6 +8,7 @@ from typing import Any, Self
 from cactus_schema.runner import (
     ClientInteraction,
     ClientInteractionType,
+    ManualActionLog,
     RequestEntry,
     StepStatus,
     WarningEntry,
@@ -153,6 +154,7 @@ class ActiveTestProcedure:
     proxy_route_overrides: list[ProxyRouteOverride] = field(default_factory=list)
     forced_response_status_overrides: list[ForcedResponseStatusOverride] = field(default_factory=list)
     warnings: dict[str, WarningEntry] = field(default_factory=dict)
+    manual_action_history: list[ManualActionLog] = field(default_factory=list)  # Out-of-band actions (eg: from UI)
 
     def is_finished(self) -> bool:
         """True if the active test procedure has been marked as finished. That is, there is no more test data to
