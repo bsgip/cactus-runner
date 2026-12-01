@@ -5,6 +5,7 @@ from aiohttp import ClientResponse, ClientSession, ClientTimeout, ConnectionTime
 from cactus_schema.runner import (
     ClientInteraction,
     InitResponseBody,
+    ManualAction,
     ProceedResponse,
     RequestData,
     RequestList,
@@ -192,3 +193,15 @@ class RunnerClient:
                 return proceed_response
         except ConnectionTimeoutError as err:
             raise RunnerClientError("Unexpected failure while sending proceed request to test runner.") from err
+
+    @staticmethod
+    async def manual_action(session: ClientSession, manual_action: ManualAction) -> None:
+        """Applies manual_action to the active test procedure. Raises RunnerClientError if the runner rejects it (eg:
+        HTTP 400 for an invalid action or HTTP 409 if the action failed to apply)"""
+        try:
+            async with session.post(
+                url=uri.ManualAction, data=manual_action.to_json(), headers={"Content-Type": "application/json"}
+            ) as response:
+                await ensure_success_response(response)
+        except ConnectionTimeoutError as err:
+            raise RunnerClientError("Unexpected failure while sending manual action to test runner.") from err
