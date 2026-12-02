@@ -12,6 +12,7 @@ from cactus_schema.runner import (
     RunnerStatus,
     RunRequest,
     StartResponseBody,
+    TestDefinition,
     uri,
 )
 from cactus_test_definitions.client import TestProcedureId
@@ -193,6 +194,22 @@ class RunnerClient:
                 return proceed_response
         except ConnectionTimeoutError as err:
             raise RunnerClientError("Unexpected failure while sending proceed request to test runner.") from err
+
+    @staticmethod
+    async def test_definition(session: ClientSession) -> TestDefinition:
+        """Fetches the definition of the active test procedure (as supplied at initialise/next-test)"""
+        try:
+            async with session.get(url=uri.TestDefinition) as response:
+                await ensure_success_response(response)
+                json = await response.text()
+                test_definition = TestDefinition.from_json(json)
+                if isinstance(test_definition, list):
+                    raise RunnerClientError(
+                        "Unexpected response from server. Expected a single object, but received a list."
+                    )
+                return test_definition
+        except ConnectionTimeoutError as err:
+            raise RunnerClientError("Unexpected failure while requesting test definition.") from err
 
     @staticmethod
     async def manual_action(session: ClientSession, manual_action: ManualAction) -> None:

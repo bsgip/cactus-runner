@@ -19,6 +19,7 @@ from cactus_schema.runner import (
     RequestList,
     RunRequest,
     StartResponseBody,
+    TestDefinition,
 )
 from cactus_test_definitions import CSIPAusVersion, TestProcedureDefinitionError, UnparseableVariableExpressionError
 from cactus_test_definitions.client import ACTION_PARAMETER_SCHEMA, Action, TestProcedure
@@ -194,6 +195,7 @@ async def setup_test_procedure_from_request(
     return ActiveTestProcedure(
         name=run_request.test_definition.test_procedure_id,
         definition=definition,
+        yaml_definition=run_request.test_definition.yaml_definition,
         csip_aus_version=CSIPAusVersion(run_request.run_group.csip_aus_version),
         initialised_at=datetime.now(tz=UTC),
         started_at=None,  # Test hasn't started yet
@@ -871,6 +873,25 @@ async def proceed_handler(request: web.Request) -> web.Response:
     )
 
     body = ProceedResponse(handled=bool(trigger_handled)).to_json()
+    return web.Response(status=http.HTTPStatus.OK, content_type="application/json", text=body)
+
+
+async def test_definition_handler(request: web.Request) -> web.Response:
+    """Returns the definition of the active test procedure, exactly as it was supplied at initialise/next-test.
+
+    GET /test_definition
+
+    Returns:
+        aiohttp.web.Response: 200 with a JSON TestDefinition body or
+        400 (Bad Request) if there is no active test procedure
+    """
+    active_test_procedure = request.app[APPKEY_RUNNER_STATE].active_test_procedure
+    if active_test_procedure is None:
+        return web.Response(status=http.HTTPStatus.BAD_REQUEST, text="No active test procedure.")
+
+    body = TestDefinition(
+        test_procedure_id=active_test_procedure.name, yaml_definition=active_test_procedure.yaml_definition
+    ).to_json()
     return web.Response(status=http.HTTPStatus.OK, content_type="application/json", text=body)
 
 

@@ -127,6 +127,7 @@ class ForcedResponseStatusOverride:
 class ActiveTestProcedure:
     name: str
     definition: TestProcedure
+    yaml_definition: str  # The raw YAML that definition was parsed from
     csip_aus_version: CSIPAusVersion  # What CSIP aus version did is this run communicating with?
     initialised_at: datetime  # When did the test initialise - timezone aware
     started_at: datetime | None  # When did the test start (None if it hasn't started yet) - timezone aware
