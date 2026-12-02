@@ -373,13 +373,20 @@ async def test_start_with_no_steps(cactus_runner_client: TestClient, pg_base_con
         init_response = await RunnerClient.initialise(session, run_request)
         assert not init_response.is_started
 
+        result = await cactus_runner_client.get("/dcap", headers={"ssl-client-cert": URI_ENCODED_CERT_1})
+        assert result.status < 300
+
         start_response = await RunnerClient.start(session)
         assert isinstance(start_response, StartResponseBody)
+
+        result = await cactus_runner_client.get("/dcap", headers={"ssl-client-cert": URI_ENCODED_CERT_1})
+        assert result.status < 300
 
         status_response = await RunnerClient.status(session)
 
     assert status_response.timestamp_start is not None
     assert not status_response.step_status
+    assert [r.step_name for r in status_response.request_history] == ["Init", "Unmatched"]
 
 
 @pytest.mark.slow
