@@ -7,6 +7,7 @@ from aiohttp import ConnectionTimeoutError
 from cactus_schema.runner import (
     ClientInteraction,
     InitResponseBody,
+    ManualAction,
     ProceedResponse,
     RunGroup,
     RunnerStatus,
@@ -238,3 +239,27 @@ async def test_proceed_connectionerror():
     # Act/Assert
     with pytest.raises(RunnerClientError, match="Unexpected failure while sending proceed request to test runner."):
         _ = await RunnerClient.proceed(session=mock_session)
+
+
+@pytest.mark.asyncio
+async def test_manual_action_connectionerror():
+    # Arrange
+    mock_session = MagicMock()
+    mock_session.post.side_effect = ConnectionTimeoutError
+
+    # Act/Assert
+    with pytest.raises(RunnerClientError, match="Unexpected failure while sending manual action to test runner."):
+        _ = await RunnerClient.manual_action(
+            session=mock_session, manual_action=ManualAction(action_id="cancel-active-der-controls", parameters={})
+        )
+
+
+@pytest.mark.asyncio
+async def test_test_definition_connectionerror():
+    # Arrange
+    mock_session = MagicMock()
+    mock_session.get.side_effect = ConnectionTimeoutError
+
+    # Act/Assert
+    with pytest.raises(RunnerClientError, match="Unexpected failure while requesting test definition."):
+        _ = await RunnerClient.test_definition(session=mock_session)

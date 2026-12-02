@@ -98,6 +98,7 @@ def write_zip_to_file(
     filename_infix: str = "",
     reporting_data_filename_prefix: str | None = "ReportingData",
     warnings: list[WarningEntry] | None = None,
+    yaml_definition: str | None = None,
 ) -> None:
     """Writes the zipped test procedure artifacts to output_path."""
 
@@ -117,6 +118,12 @@ def write_zip_to_file(
             file_path = archive_dir / f"{reporting_data_filename_prefix}{filename_infix}.json"
             with open(file_path, "w") as f:
                 f.write(json_reporting_data)
+
+        # The test procedure definition exactly as it was supplied to the runner
+        if yaml_definition is not None:
+            file_path = archive_dir / f"TestProcedureDefinition{filename_infix}.yaml"
+            with open(file_path, "w") as f:
+                f.write(yaml_definition)
 
         # Create human-readable warnings printout (omitted if no warnings)
         if warnings:
@@ -375,6 +382,7 @@ async def finish_active_test(runner_state: RunnerState, backend: RunnerBackend) 
         reporting_data_filename_prefix=reporting_data_filename_prefix,
         errors=errors,
         warnings=list(active_test_procedure.warnings.values()),
+        yaml_definition=active_test_procedure.yaml_definition,
     )
     active_test_procedure.finished_zip_path = zip_path
     active_test_procedure.finished_at = now

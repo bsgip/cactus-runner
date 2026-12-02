@@ -278,6 +278,7 @@ async def get_active_runner_status(
         timeline=timeline,
         end_device_metadata=end_device_metadata,
         warnings=list(active_test_procedure.warnings.values()),
+        manual_action_history=active_test_procedure.manual_action_history,
     )
 
 

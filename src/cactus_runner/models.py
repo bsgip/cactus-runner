@@ -8,6 +8,7 @@ from typing import Any, Self
 from cactus_schema.runner import (
     ClientInteraction,
     ClientInteractionType,
+    ManualActionLog,
     RequestEntry,
     StepStatus,
     WarningEntry,
@@ -141,6 +142,7 @@ class WellKnownEntry:
 class ActiveTestProcedure:
     name: str
     definition: TestProcedure
+    yaml_definition: str  # The raw YAML that definition was parsed from
     csip_aus_version: CSIPAusVersion  # What CSIP aus version did is this run communicating with?
     initialised_at: datetime  # When did the test initialise - timezone aware
     started_at: datetime | None  # When did the test start (None if it hasn't started yet) - timezone aware
@@ -168,6 +170,7 @@ class ActiveTestProcedure:
     proxy_route_overrides: list[ProxyRouteOverride] = field(default_factory=list)
     forced_response_status_overrides: list[ForcedResponseStatusOverride] = field(default_factory=list)
     warnings: dict[str, WarningEntry] = field(default_factory=dict)
+    manual_action_history: list[ManualActionLog] = field(default_factory=list)  # Out-of-band actions (eg: from UI)
     well_known_entries: list[WellKnownEntry] = field(default_factory=list)
 
     def is_finished(self) -> bool:
