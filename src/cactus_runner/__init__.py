@@ -1,4 +1,4 @@
-__version__ = "2.14.0"
+__version__ = "2.14.1"
 
 CSIP_AUS_VERSION_URI = (
     "https://csipaus.org/ns/v1.3"  # The version URI used by the CSIP-AUS version that this runner manages
