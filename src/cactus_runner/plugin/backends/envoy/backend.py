@@ -70,7 +70,7 @@ async def _get_active_site_with_der(session: AsyncSession) -> Site | None:
         logger.debug(f"get_active_site: Resolved site {site.site_id} as the active site / EndDevice")
         return site
     else:
-        logger.error("get_active_site: There are no sites registered.")
+        logger.debug("get_active_site: There are no sites registered.")
         return None
 
 
@@ -157,7 +157,7 @@ class EnvoyBackend(RunnerBackend):
             logger.debug(f"get_active_site: Resolved site {site.site_id} as the active site / EndDevice")
             return mappers.map_envoy_site_to_dto(site)
         else:
-            logger.error("get_active_site: There are no sites registered.")
+            logger.debug("get_active_site: There are no sites registered.")
             return None
 
     async def get_all_sites(self) -> Sequence[dtos.Site]:
