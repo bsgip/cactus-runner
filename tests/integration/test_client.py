@@ -336,6 +336,52 @@ async def test_status_steps_immediate_start(cactus_runner_client: TestClient, pg
     assert status_response.timeline is not None, "Timeline should've generated something"
 
 
+NO_STEPS_YAML = """Description: Minimal Setup
+Category: Custom
+Classes: []
+
+TargetVersions:
+  - v1.2
+
+Preconditions:
+  init_actions:
+    - type: set-comms-rate
+      parameters:
+        dcap_poll_seconds: 60
+        edev_list_poll_seconds: 60
+        fsa_list_poll_seconds: 60
+        der_list_poll_seconds: 60
+        derp_list_poll_seconds: 60
+        mup_post_seconds: 60
+
+Steps: {}
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.anyio
+async def test_start_with_no_steps(cactus_runner_client: TestClient, pg_base_config, run_request_generator):
+    """Sandbox runs can supply a definition with no steps - start should still succeed"""
+
+    run_request: RunRequest = run_request_generator(
+        TestProcedureId.ALL_01, RAW_CERT_1, None, CSIPAusVersion.RELEASE_1_2, None
+    )
+    run_request.test_definition.test_procedure_id = "SANDBOX"
+    run_request.test_definition.yaml_definition = NO_STEPS_YAML
+
+    async with ClientSession(base_url=cactus_runner_client.make_url("/"), timeout=ClientTimeout(30)) as session:
+        init_response = await RunnerClient.initialise(session, run_request)
+        assert not init_response.is_started
+
+        start_response = await RunnerClient.start(session)
+        assert isinstance(start_response, StartResponseBody)
+
+        status_response = await RunnerClient.status(session)
+
+    assert status_response.timestamp_start is not None
+    assert not status_response.step_status
+
+
 @pytest.mark.slow
 @pytest.mark.anyio
 async def test_pre_init_status(cactus_runner_client: TestClient):

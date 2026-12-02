@@ -133,8 +133,9 @@ async def attempt_start_for_state(runner_state: RunnerState, provider: BackendPr
     if active_test_procedure.definition.preconditions:
         await attempt_apply_actions(active_test_procedure.definition.preconditions.actions, runner_state, backend)
 
-    # Activate the first listener
-    await action.action_enable_steps(active_test_procedure, {"steps": [active_test_procedure.listeners[0].step]})
+    # Activate the first listener (sandbox definitions may have no steps at all)
+    if active_test_procedure.listeners:
+        await action.action_enable_steps(active_test_procedure, {"steps": [active_test_procedure.listeners[0].step]})
 
     logger.info(
         f"Test Procedure '{active_test_procedure.name}' started.",
