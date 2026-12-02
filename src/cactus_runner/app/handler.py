@@ -113,8 +113,7 @@ async def attempt_start_for_state(runner_state: RunnerState, provider: BackendPr
             )
 
     # We cannot start another test procedure if one is already running.
-    # Check started_at since all listeners may have been removed after test completion
-    if active_test_procedure.started_at is not None:
+    if active_test_procedure.is_started():
         return StartResult(
             False,
             http.HTTPStatus.CONFLICT,

@@ -30,6 +30,7 @@ from pytest_aiohttp.plugin import TestClient
 
 from cactus_runner.app.check import DER_VALUE_EQUIVALENTS
 from cactus_runner.app.database import remove_database_connection
+from cactus_runner.app.event import INIT_STAGE_STEP_NAME, UNMATCHED_STEP_NAME
 from cactus_runner.app.requests_archive import ensure_request_data_dir
 from cactus_runner.client import RunnerClient, RunnerClientError
 from tests.integration.certificate1 import (
@@ -336,6 +337,7 @@ async def test_status_steps_immediate_start(cactus_runner_client: TestClient, pg
     assert status_response.timeline is not None, "Timeline should've generated something"
 
 
+# Mirrors cactus-ui's MINIMAL_SANDBOX_YAML (the default sandbox definition) - the important part is "Steps: {}"
 NO_STEPS_YAML = """Description: Minimal Setup
 Category: Custom
 Classes: []
@@ -386,7 +388,7 @@ async def test_start_with_no_steps(cactus_runner_client: TestClient, pg_base_con
 
     assert status_response.timestamp_start is not None
     assert not status_response.step_status
-    assert [r.step_name for r in status_response.request_history] == ["Init", "Unmatched"]
+    assert [r.step_name for r in status_response.request_history] == [INIT_STAGE_STEP_NAME, UNMATCHED_STEP_NAME]
 
 
 @pytest.mark.slow
