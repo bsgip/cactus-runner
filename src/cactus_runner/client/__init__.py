@@ -5,12 +5,14 @@ from aiohttp import ClientResponse, ClientSession, ClientTimeout, ConnectionTime
 from cactus_schema.runner import (
     ClientInteraction,
     InitResponseBody,
+    ManualAction,
     ProceedResponse,
     RequestData,
     RequestList,
     RunnerStatus,
     RunRequest,
     StartResponseBody,
+    TestDefinition,
     uri,
 )
 from cactus_test_definitions.client import TestProcedureId
@@ -192,3 +194,31 @@ class RunnerClient:
                 return proceed_response
         except ConnectionTimeoutError as err:
             raise RunnerClientError("Unexpected failure while sending proceed request to test runner.") from err
+
+    @staticmethod
+    async def test_definition(session: ClientSession) -> TestDefinition:
+        """Fetches the definition of the active test procedure (as supplied at initialise/next-test)"""
+        try:
+            async with session.get(url=uri.TestDefinition) as response:
+                await ensure_success_response(response)
+                json = await response.text()
+                test_definition = TestDefinition.from_json(json)
+                if isinstance(test_definition, list):
+                    raise RunnerClientError(
+                        "Unexpected response from server. Expected a single object, but received a list."
+                    )
+                return test_definition
+        except ConnectionTimeoutError as err:
+            raise RunnerClientError("Unexpected failure while requesting test definition.") from err
+
+    @staticmethod
+    async def manual_action(session: ClientSession, manual_action: ManualAction) -> None:
+        """Applies manual_action to the active test procedure. Raises RunnerClientError if the runner rejects it (eg:
+        HTTP 400 for an invalid action or HTTP 409 if the action failed to apply)"""
+        try:
+            async with session.post(
+                url=uri.ManualAction, data=manual_action.to_json(), headers={"Content-Type": "application/json"}
+            ) as response:
+                await ensure_success_response(response)
+        except ConnectionTimeoutError as err:
+            raise RunnerClientError("Unexpected failure while sending manual action to test runner.") from err
