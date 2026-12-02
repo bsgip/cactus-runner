@@ -420,7 +420,7 @@ requires-dist = [
     { name = "assertical", marker = "extra == 'test'", specifier = ">=0.4.0" },
     { name = "asyncpg", specifier = ">=0.30.0,<1" },
     { name = "bandit", marker = "extra == 'dev'" },
-    { name = "cactus-schema", specifier = ">=1.6.0,<2" },
+    { name = "cactus-schema", specifier = ">=1.6.2,<2" },
     { name = "cactus-test-definitions", specifier = ">=1.20.0,<2" },
     { name = "coverage", marker = "extra == 'dev'" },
     { name = "envoy", git = "https://github.com/bsgip/envoy.git?rev=v1.9.0" },
@@ -449,14 +449,14 @@ provides-extras = ["dev", "test", "docs"]
 
 [[package]]
 name = "cactus-schema"
-version = "1.6.0"
+version = "1.6.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dataclass-wizard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/22/ac/f67f93ff4ce0bd2e1714dbb57931ccb1925c8d217a67781d387ebe3e3ad1/cactus_schema-1.6.0.tar.gz", hash = "sha256:2fcef34af40fc946bbe28ef6ccac6bd2f25953018f654e55e74bf4c7de75ae50", size = 13125, upload-time = "2026-12-01T05:59:46.222Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/04/0c/46e32f7b158fb27aefd9dd8e55a39e7cf03e1cfeed99a6894f8640c076f9/cactus_schema-1.6.2.tar.gz", hash = "sha256:0810c13584ee279a4cfb2e55635136e140122596f63ff7dfe871b2cfcf9113cc", size = 13414, upload-time = "2026-12-02T01:38:43.719Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/ef/7e8d1bdec0fa0cf49eaa0949eb5ececed440bb375bd1927f0f0f706f54fa/cactus_schema-1.6.0-py3-none-any.whl", hash = "sha256:cb33fdf18884b5c47e7c566bd9570db91609130d090d265d6f64c4e21b08ed7b", size = 15019, upload-time = "2026-12-01T05:59:44.874Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/84/f68e5380cc76d0aef2f29d9062b71ed977a798ce09f9b22d78b45ad8a926/cactus_schema-1.6.2-py3-none-any.whl", hash = "sha256:d6d54e41a208700be16ba78d3260a1f84957b140afea3e93ce87f5727caba722", size = 15276, upload-time = "2026-12-02T01:38:42.358Z" },
 ]
 
 [[package]]
