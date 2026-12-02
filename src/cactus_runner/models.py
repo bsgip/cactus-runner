@@ -179,8 +179,8 @@ class ActiveTestProcedure:
         return self.finished_zip_path is not None
 
     def is_started(self) -> bool:
-        """True if any listener has been enabled"""
-        return any([True for listener in self.listeners if listener.enabled_time is not None])
+        """True if the test procedure has been started (listeners can't be used - there may be none)"""
+        return self.started_at is not None
 
 
 @dataclass
