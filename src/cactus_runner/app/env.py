@@ -14,10 +14,11 @@ if not ENVOY_PROXY_PREFIX.startswith("/"):
     ENVOY_PROXY_PREFIX = "/" + ENVOY_PROXY_PREFIX
 
 # envoy-admin configurations - this is the upstream admin api for manipulating envoy-db.
+# These are only required by the DefaultEnvoyPlugin (validated during its startup) - other backend plugins can omit them
 DEFAULT_ENVOY_ADMIN_URL = "http://localhost:8001"
 ENVOY_ADMIN_URL = os.getenv("ENVOY_ADMIN_URL", DEFAULT_ENVOY_ADMIN_URL)
-ENVOY_ADMIN_BASICAUTH_USERNAME = os.environ["ENVOY_ADMIN_BASICAUTH_USERNAME"]
-ENVOY_ADMIN_BASICAUTH_PASSWORD = os.environ["ENVOY_ADMIN_BASICAUTH_PASSWORD"]
+ENVOY_ADMIN_BASICAUTH_USERNAME: str | None = os.getenv("ENVOY_ADMIN_BASICAUTH_USERNAME")
+ENVOY_ADMIN_BASICAUTH_PASSWORD: str | None = os.getenv("ENVOY_ADMIN_BASICAUTH_PASSWORD")
 
 # APP_HOST is the IP address of cactus runner (aiohttp) application
 # See https://docs.aiohttp.org/en/stable/web_reference.html#aiohttp.web.run_app

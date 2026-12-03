@@ -77,6 +77,17 @@ class MyCustomPlugin:
         await cleanup_resources()
 ```
 
+### Registering a Plugin
+
+Plugins are discovered via the `cactus_runner.backend` [entry point](https://packaging.python.org/en/latest/specifications/entry-points/) group. Advertise your plugin class instance in your package's `pyproject.toml`:
+
+```toml
+[project.entry-points."cactus_runner.backend"]
+my_backend = "my_backend_plugin:plugin"  # where plugin = MyCustomPlugin()
+```
+
+If any entry point plugin is installed, the built-in `DefaultEnvoyPlugin` is **not** registered. This means the envoy specific environment variables (`DATABASE_URL`, `ENVOY_ADMIN_BASICAUTH_USERNAME`, `ENVOY_ADMIN_BASICAUTH_PASSWORD`, `ENVOY_ADMIN_URL`) are not required. If no plugin is installed, `DefaultEnvoyPlugin` is used and those variables are validated during its `startup` hook.
+
 ### Context Information ([RunnerBackendTestContext](src/cactus_runner/plugin/backends/models.py))
 
 When `create_backend(context)` is called, the [RunnerBackendTestContext](src/cactus_runner/plugin/backends/models.py) contains immutable metadata about the running test procedure:
