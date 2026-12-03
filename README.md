@@ -51,7 +51,10 @@ The cactus runner application uses the following environment variables,
 | **HEADER_MEDIA_PARAM_VALUE** | `v1.3` | The only allowed header media parameter value allowable, assigned to the parameter name above, for request using "Accept" or "Content-Type" (storage extension) |
 
 > NOTE:
-> The `DATABASE_URL` has no default value so it must be a defined. `postgresql+psycopg://test_user:test_pwd@localhost:8003/test_db` is suitable value to use with the envoy stack defined in the [docker-compose.yaml](https://github.com/bsgip/cactus-runner/blob/main/docker-compose.yaml).
+> `DATABASE_URL`, `ENVOY_ADMIN_BASICAUTH_USERNAME` and `ENVOY_ADMIN_BASICAUTH_PASSWORD` (and `ENVOY_ADMIN_URL`) are only used by the built-in envoy backend (`DefaultEnvoyPlugin`). They are validated when that backend starts up and can be omitted when a custom [backend plugin](#plugin-development) is installed.
+
+> NOTE:
+> The `DATABASE_URL` has no default value so it must be a defined (when using the built-in envoy backend). `postgresql+psycopg://test_user:test_pwd@localhost:8003/test_db` is suitable value to use with the envoy stack defined in the [docker-compose.yaml](https://github.com/bsgip/cactus-runner/blob/main/docker-compose.yaml).
 
 > NOTE:
 > There is another `DATABASE_URL` variable defined inside the [docker-compose.yaml](https://github.com/bsgip/cactus-runner/blob/main/docker-compose.yaml) file for use by other services in the docker stack. An important difference between the two database connection strings in the choice of driver. The docker-compose.yaml variable uses `asyncpg` whilst the cactus runner makes blocking calls the database using `psycopg`.

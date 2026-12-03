@@ -2,8 +2,8 @@ import os
 
 import apluggy
 
+from cactus_runner.app import env
 from cactus_runner.app.database import begin_session, initialise_database_connection
-from cactus_runner.app.env import ENVOY_ADMIN_BASICAUTH_PASSWORD, ENVOY_ADMIN_BASICAUTH_USERNAME, ENVOY_ADMIN_URL
 from cactus_runner.plugin.backends.common import RunnerBackend
 from cactus_runner.plugin.backends.envoy import EnvoyAdminClient, EnvoyBackend
 from cactus_runner.plugin.backends.envoy.admin_client import EnvoyAdminClientAuthParams
@@ -15,13 +15,17 @@ hookimpl = apluggy.HookimplMarker(project_name)
 
 
 def create_plugin_manager() -> apluggy.PluginManager:
+    """Creates the backend plugin manager.
+
+    Any installed plugins advertising a "cactus_runner.backend" entry point are loaded. If none are found, the built-in
+    DefaultEnvoyPlugin is registered instead (so its envoy specific configuration is only required when it's used)."""
     pm = apluggy.PluginManager(project_name)
     pm.add_hookspecs(BackendSpec)
 
-    # Built-in default backend
-    # TODO: Revise the default plugin admin client session construction to allow for appropriate resource allocation
-    # and cleanup.
-    pm.register(DefaultEnvoyPlugin())
+    pm.load_setuptools_entrypoints(project_name)
+    if not pm.get_plugins():
+        # Built-in default backend
+        pm.register(DefaultEnvoyPlugin())
 
     return pm
 
@@ -50,36 +54,50 @@ class BackendSpec:
         ...
 
 
-class DefaultEnvoyPlugin:
-    """The default plugin implementation for the project."""
+def _require_env(name: str, value: str | None) -> str:
+    if not value:
+        raise Exception(f"{name} environment variable is not specified (required by DefaultEnvoyPlugin)")
+    return value
 
-    # TODO: Revise the admin_client to be a factory instead. The client session will be allocated as part of the
-    # plugin registration without cleanup for a non-default backend implementation.
+
+class DefaultEnvoyPlugin:
+    """The default plugin implementation for the project.
+
+    All envoy specific configuration (DATABASE_URL, ENVOY_ADMIN_*) is only read/validated during startup() so that
+    simply importing/constructing this plugin doesn't require it."""
+
     def __init__(self, admin_client: EnvoyAdminClient | None = None) -> None:
-        self._admin_client = admin_client or EnvoyAdminClient(
-            base_url=ENVOY_ADMIN_URL,
-            auth_params=EnvoyAdminClientAuthParams(
-                username=ENVOY_ADMIN_BASICAUTH_USERNAME, password=ENVOY_ADMIN_BASICAUTH_PASSWORD
-            ),
-        )
+        self._admin_client = admin_client
 
     @hookimpl(trylast=True)
     async def create_backend(self, context: RunnerBackendTestContext | None) -> RunnerBackend:
         """Simply returns a created EnvoyBackend instance."""
+        if self._admin_client is None:
+            raise RuntimeError("DefaultEnvoyPlugin.startup() must be called before create_backend()")
         return EnvoyBackend(session_factory=begin_session, admin_client=self._admin_client, test_context=context)
 
     @hookimpl(trylast=True)
     async def startup(self) -> None:
+        # Validate all config before allocating any resources
+        postgres_dsn = _require_env("DATABASE_URL", os.getenv("DATABASE_URL"))
+        if self._admin_client is None:
+            username = _require_env("ENVOY_ADMIN_BASICAUTH_USERNAME", env.ENVOY_ADMIN_BASICAUTH_USERNAME)
+            password = _require_env("ENVOY_ADMIN_BASICAUTH_PASSWORD", env.ENVOY_ADMIN_BASICAUTH_PASSWORD)
+
         # Ensure the DB connection is up and running before starting the app.
-        postgres_dsn = os.getenv("DATABASE_URL")
-        if postgres_dsn is None:
-            raise Exception("DATABASE_URL environment variable is not specified")
         initialise_database_connection(postgres_dsn)
+
+        if self._admin_client is None:
+            self._admin_client = EnvoyAdminClient(
+                base_url=env.ENVOY_ADMIN_URL,
+                auth_params=EnvoyAdminClientAuthParams(username=username, password=password),
+            )
 
     @hookimpl(trylast=True)
     async def shutdown(self) -> None:
         """Closes the admin client session."""
-        await self._admin_client.close_session()
+        if self._admin_client is not None:
+            await self._admin_client.close_session()
 
 
 class BackendProvider:
