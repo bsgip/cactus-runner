@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import apluggy
 import pytest
 
+from cactus_runner.app import env
 from cactus_runner.plugin.backends.hookspec import (
     BackendProvider,
     BackendSpec,
@@ -150,11 +151,70 @@ async def test_create_plugin_manager_registers_default_plugin():
     """
     pm = create_plugin_manager()
 
+    assert len(pm.get_plugins()) == 1
+    assert isinstance(next(iter(pm.get_plugins())), DefaultEnvoyPlugin)
+
     try:
+        with patch("cactus_runner.plugin.backends.hookspec.initialise_database_connection"):
+            await pm.ahook.startup()
         backends = await pm.ahook.create_backend(context=None)
 
         assert len(backends) == 1
     finally:
-        for plugin in pm.get_plugins():
-            if isinstance(plugin, DefaultEnvoyPlugin):
-                await plugin.shutdown()
+        await pm.ahook.shutdown()
+
+
+def test_create_plugin_manager_skips_default_plugin_when_entrypoint_plugin_installed():
+    """Verifies that an installed (entry point) plugin replaces DefaultEnvoyPlugin rather than running alongside it"""
+
+    def fake_load_entrypoints(self, group, name=None):
+        assert group == project_name
+        self.register(CustomPlugin())
+        return 1
+
+    with patch.object(apluggy.PluginManager, "load_setuptools_entrypoints", fake_load_entrypoints):
+        pm = create_plugin_manager()
+
+    plugins = pm.get_plugins()
+    assert len(plugins) == 1
+    assert isinstance(next(iter(plugins)), CustomPlugin)
+
+
+@pytest.mark.anyio
+async def test_default_envoy_plugin_does_not_need_env_until_startup(monkeypatch):
+    """Verifies DefaultEnvoyPlugin can be constructed (and shutdown) without any envoy env configuration and that
+    create_backend refuses to run until startup has happened"""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(env, "ENVOY_ADMIN_BASICAUTH_USERNAME", None)
+    monkeypatch.setattr(env, "ENVOY_ADMIN_BASICAUTH_PASSWORD", None)
+
+    plugin = DefaultEnvoyPlugin()
+
+    with pytest.raises(RuntimeError, match="startup"):
+        await plugin.create_backend(context=None)
+
+    await plugin.shutdown()
+
+
+@pytest.mark.parametrize(
+    "username, password, expected_missing",
+    [
+        (None, "pwd", "ENVOY_ADMIN_BASICAUTH_USERNAME"),
+        ("user", None, "ENVOY_ADMIN_BASICAUTH_PASSWORD"),
+        ("", "pwd", "ENVOY_ADMIN_BASICAUTH_USERNAME"),
+    ],
+)
+@pytest.mark.anyio
+async def test_default_envoy_plugin_startup_requires_admin_auth(monkeypatch, username, password, expected_missing):
+    """Verifies startup() fails (without touching the DB) when the envoy admin auth env vars are missing"""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(env, "ENVOY_ADMIN_BASICAUTH_USERNAME", username)
+    monkeypatch.setattr(env, "ENVOY_ADMIN_BASICAUTH_PASSWORD", password)
+
+    plugin = DefaultEnvoyPlugin()
+
+    with patch("cactus_runner.plugin.backends.hookspec.initialise_database_connection") as mock_initialise:
+        with pytest.raises(Exception, match=expected_missing):
+            await plugin.startup()
+
+    mock_initialise.assert_not_called()
