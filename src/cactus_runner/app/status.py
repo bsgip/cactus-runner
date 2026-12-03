@@ -167,52 +167,22 @@ async def get_active_runner_status(
     crop_minutes: int | None = None,  # Allows a partial runner status to be generated for the UI
 ) -> RunnerStatus:
     now = datetime.now(UTC)
-    resolver = backend.get_expression_resolver()
 
     step_status: dict[str, StepEventStatus] = {}
     for step_name, step_info in active_test_procedure.step_status.items():
         event_status = get_event_status(now, step_name, step_info, active_test_procedure)
         step_status[step_name] = StepEventStatus(step_info.started_at, step_info.completed_at, event_status)
 
-    # If there is a set max w available - return it - otherwise client likely has registered anything yet
-    # This is used by both timeline and EndDeviceMetadata classes
+    # Device limits for the timeline (absent until the client sends DERSettings)
     try:
-        set_max_w = int(await resolver.resolve_named_variable_der_setting_max_w())
+        site = await backend.get_active_site()
+        der_settings = await backend.get_der_settings(site.site_id) if site is not None else None
     except Exception as exc:
-        logger.error("Failed to resolve a value for setMaxW", exc_info=exc)
-        set_max_w = None
-
-    try:
-        discharge_max_w = int(await resolver.resolve_named_variable_der_setting_max_discharge_rate_w())
-    except Exception as exc:
-        logger.error("Failed to resolve a value for setMaxDischargeRateW", exc_info=exc)
-        discharge_max_w = None
-
-    try:
-        charge_max_w = int(await resolver.resolve_named_variable_der_setting_max_charge_rate_w())
-    except Exception as exc:
-        logger.error("Failed to resolve a value for setMaxChargeRateW", exc_info=exc)
-        charge_max_w = None
-
-    # Resolve the effective device max for each direction, preferring the asymmetric
-    # setMaxDischargeRateW (export) / setMaxChargeRateW (import) over setMaxW.
-    upper_max_w: int | None = None
-    upper_max_label: str | None = None
-    lower_max_w: int | None = None
-    lower_max_label: str | None = None
-    try:
-        upper_max_w = set_max_w
-        upper_max_label = "setMaxW"
-        lower_max_w = set_max_w
-        lower_max_label = "setMaxW"
-        if discharge_max_w is not None:
-            upper_max_w = discharge_max_w
-            upper_max_label = "setMaxDischargeRateW"
-        if charge_max_w is not None:
-            lower_max_w = charge_max_w
-            lower_max_label = "setMaxChargeRateW"
-    except Exception as exc:
-        logger.error("Error resolving device max for timeline", exc_info=exc)
+        logger.error("Failed to fetch DERSettings for the timeline", exc_info=exc)
+        der_settings = None
+    set_max_w = der_settings.set_max_w() if der_settings is not None else None
+    export_limit = der_settings.max_export_w() if der_settings is not None else None
+    import_limit = der_settings.max_import_w() if der_settings is not None else None
 
     # Try and generate a timeline
     timeline = None
@@ -231,12 +201,12 @@ async def get_active_runner_status(
             now_offset = duration_to_label((int((now - basis).total_seconds()) // interval_seconds) * interval_seconds)
             timeline = TimelineStatus(
                 data_streams=data_streams,
-                set_max_w=set_max_w,
+                set_max_w=int(set_max_w) if set_max_w is not None else None,
                 now_offset=now_offset,
-                upper_max_w=upper_max_w,
-                upper_max_label=upper_max_label,
-                lower_max_w=lower_max_w,
-                lower_max_label=lower_max_label,
+                upper_max_w=int(export_limit.watts) if export_limit else None,
+                upper_max_label=export_limit.source if export_limit else None,
+                lower_max_w=int(import_limit.watts) if import_limit else None,
+                lower_max_label=import_limit.source if import_limit else None,
             )
     except Exception as exc:
         logger.error("Error generating timeline", exc_info=exc)
