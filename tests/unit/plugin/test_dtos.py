@@ -1,4 +1,8 @@
-from dataclasses import fields
+from dataclasses import fields, replace
+from decimal import Decimal
+
+import pytest
+from assertical.fake.generator import generate_class_instance
 
 from cactus_runner.app.check import (
     DER_MODES_EQUIVALENTS,
@@ -95,3 +99,40 @@ def test_der_dtos_cover_all_equivalents() -> None:
     compared = {p for e in DER_VALUE_EQUIVALENTS for p in (e.value_property, e.multiplier_property)}
     compared |= {m.rating_property for m in DER_MODES_EQUIVALENTS}
     assert compared == rating_fields
+
+
+@pytest.mark.parametrize(
+    "overrides, expected_import, expected_export",
+    [
+        # Charge/discharge rates take priority over setMaxW, with multipliers applied
+        (
+            {"max_charge_rate_w_value": 3, "max_charge_rate_w_multiplier": 3, "max_discharge_rate_w_value": 4500},
+            dtos.DERSettingLimit(Decimal(3000), "setMaxChargeRateW"),
+            dtos.DERSettingLimit(Decimal(4500), "setMaxDischargeRateW"),
+        ),
+        # Optional rates unset - fall back to setMaxW
+        (
+            {},
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+        ),
+        # Nothing set
+        ({"max_w_value": None}, None, None),
+    ],
+)
+def test_site_der_setting_max_import_export_w(overrides, expected_import, expected_export) -> None:
+    settings = replace(
+        generate_class_instance(
+            dtos.SiteDERSetting,
+            max_w_value=5005,
+            max_w_multiplier=-2,
+            max_charge_rate_w_value=None,
+            max_charge_rate_w_multiplier=None,
+            max_discharge_rate_w_value=None,
+            max_discharge_rate_w_multiplier=None,
+        ),
+        **overrides,
+    )
+
+    assert settings.max_import_w() == expected_import
+    assert settings.max_export_w() == expected_export

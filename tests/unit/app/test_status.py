@@ -21,8 +21,8 @@ from freezegun import freeze_time
 from cactus_runner.app import status
 from cactus_runner.app.timeline import Timeline, TimelineDataStream, duration_to_label
 from cactus_runner.models import ActiveTestProcedure, CheckResult, StepInfo
+from cactus_runner.plugin import dtos
 from cactus_runner.plugin.backends.common import RunnerBackend
-from cactus_runner.plugin.backends.resolver import ExpressionResolver
 
 PENDING_STEP = StepInfo()
 RESOLVED_STEP = StepInfo(started_at=datetime.now(tz=UTC), completed_at=datetime.now(tz=UTC))
@@ -47,35 +47,51 @@ def test_get_runner_status_summary(step_status, expected):
 BASIS = datetime(2023, 5, 7, tzinfo=UTC)
 
 
+DER_SETTINGS = generate_class_instance(
+    dtos.SiteDERSetting,
+    max_w_value=12345,
+    max_w_multiplier=-2,
+    max_charge_rate_w_value=None,
+    max_discharge_rate_w_value=4,
+    max_discharge_rate_w_multiplier=3,
+)
+DER_SETTINGS_LIMITS = (123, 4000, "setMaxDischargeRateW", 123, "setMaxW")
+NO_LIMITS = (None, None, None, None, None)
+
+
 @pytest.mark.parametrize(
-    "resolve_max_w_result, timeline_streams_result, expected_max_w, fail_message",
+    "der_settings_result, timeline_streams_result, expected_limits, fail_message",
     [
-        (123.45, [generate_class_instance(TimelineDataStreamEntry)], 123, None),
-        (123.45, [generate_class_instance(TimelineDataStreamEntry)], 123, "This test has been failed"),
-        (123.45, Exception, None, None),
-        (Exception, [generate_class_instance(TimelineDataStreamEntry)], None, None),
+        (DER_SETTINGS, [generate_class_instance(TimelineDataStreamEntry)], DER_SETTINGS_LIMITS, None),
+        (
+            DER_SETTINGS,
+            [generate_class_instance(TimelineDataStreamEntry)],
+            DER_SETTINGS_LIMITS,
+            "This test has been failed",
+        ),
+        (DER_SETTINGS, Exception, None, None),
+        (None, [generate_class_instance(TimelineDataStreamEntry)], NO_LIMITS, None),
+        (Exception, [generate_class_instance(TimelineDataStreamEntry)], NO_LIMITS, None),
         (Exception, Exception, None, None),
     ],
 )
 @freeze_time(BASIS)
 @pytest.mark.anyio
 async def test_get_active_runner_status(
-    mocker, resolve_max_w_result, timeline_streams_result, expected_max_w, fail_message
+    mocker, der_settings_result, timeline_streams_result, expected_limits, fail_message
 ):
     # Arrange
     mock_run_check = mocker.patch("cactus_runner.app.status.run_check")
     mock_get_timeline_streams = mocker.patch("cactus_runner.app.status.get_timeline_data_streams")
     mock_backend = Mock(spec=RunnerBackend)
-    mock_resolver = Mock(spec=ExpressionResolver)
-    mock_backend.get_expression_resolver.return_value = mock_resolver
     mock_backend.get_end_device_metadata.return_value = None
 
     mock_run_check.return_value = CheckResult(True, "Details on Check 1")
 
-    if isinstance(resolve_max_w_result, type):
-        mock_resolver.resolve_named_variable_der_setting_max_w.side_effect = resolve_max_w_result()
+    if isinstance(der_settings_result, type):
+        mock_backend.get_der_settings.side_effect = der_settings_result()
     else:
-        mock_resolver.resolve_named_variable_der_setting_max_w.return_value = resolve_max_w_result
+        mock_backend.get_der_settings.return_value = der_settings_result
 
     if isinstance(timeline_streams_result, type):
         mock_get_timeline_streams.side_effect = timeline_streams_result()
@@ -130,11 +146,6 @@ async def test_get_active_runner_status(
     assert runner_status.status_summary == expected_status_summary
     assert isinstance(runner_status.csip_aus_version, str)
     assert runner_status.csip_aus_version == expected_csip_aus_version
-    if expected_max_w is None:
-        assert runner_status.timeline is None or runner_status.timeline.set_max_w is None
-    else:
-        assert runner_status.timeline is not None
-        assert runner_status.timeline.set_max_w == expected_max_w
     assert runner_status.end_device_metadata is None
     assert runner_status.timestamp_finished is None
 
@@ -147,18 +158,15 @@ async def test_get_active_runner_status(
         assert runner_status.criteria[0].details == fail_message
         assert runner_status.criteria[1] == CriteriaEntry(True, "check-1", "Details on Check 1")
 
-    # If we have timeline data - ensure it's set as expected. Otherwise it should not be there at all
-    if not isinstance(timeline_streams_result, type):
-        assert runner_status.timeline is not None
-        assert runner_status.timeline.now_offset == expected_now_offset
-        assert runner_status.timeline.data_streams is timeline_streams_result
-    else:
+    # A failure fetching the data streams means there is no timeline. A DERSettings failure only drops the limits
+    if expected_limits is None:
         assert runner_status.timeline is None
-
-    mock_backend.get_expression_resolver.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_discharge_rate_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_charge_rate_w.assert_called_once()
+    else:
+        t = runner_status.timeline
+        assert t is not None
+        assert t.now_offset == expected_now_offset
+        assert t.data_streams is timeline_streams_result
+        assert (t.set_max_w, t.upper_max_w, t.upper_max_label, t.lower_max_w, t.lower_max_label) == expected_limits
 
 
 @pytest.mark.anyio
@@ -185,7 +193,6 @@ async def test_get_active_runner_status_timestamp_finished():
     )
 
     assert runner_status.timestamp_finished == expected_finished_at
-    mock_backend.get_expression_resolver.assert_called_once()
 
 
 @pytest.mark.anyio
@@ -212,7 +219,6 @@ async def test_get_active_runner_status_calls_get_runner_status_summary(mocker):
         fail_message=None,
     )
     get_runner_status_summary_spy.assert_called_once_with(step_status=active_test_procedure.step_status)
-    mock_backend.get_expression_resolver.assert_called_once()
 
 
 @pytest.mark.anyio
@@ -222,9 +228,6 @@ async def test_get_active_runner_status_with_end_device_metadata(mocker):
     mocker.patch("cactus_runner.app.status.run_check", return_value=CheckResult(True, "Check passed"))
     mocker.patch("cactus_runner.app.status.get_timeline_data_streams", return_value=[])
     mock_backend = Mock(spec=RunnerBackend)
-    mock_resolver = Mock(spec=ExpressionResolver)
-    mock_backend.get_expression_resolver.return_value = mock_resolver
-    mock_resolver.resolve_named_variable_der_setting_max_w.return_value = 5000
 
     meta_metadata = generate_class_instance(EndDeviceMetadata, seed=101, aggregator_id=1, edevid=42)
 
@@ -248,12 +251,6 @@ async def test_get_active_runner_status_with_end_device_metadata(mocker):
     metadata: EndDeviceMetadata | None = runner_status.end_device_metadata
     assert metadata == meta_metadata
 
-    mock_backend.get_expression_resolver.assert_called_once()
-    assert len(mock_resolver.mock_calls) >= 1
-    mock_resolver.resolve_named_variable_der_setting_max_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_charge_rate_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_discharge_rate_w.assert_called_once()
-
 
 @pytest.mark.anyio
 async def test_get_active_runner_status_end_device_metadata_handles_errors(mocker):
@@ -261,9 +258,6 @@ async def test_get_active_runner_status_end_device_metadata_handles_errors(mocke
     mocker.patch("cactus_runner.app.status.run_check", return_value=CheckResult(True, "Check passed"))
     mocker.patch("cactus_runner.app.status.get_timeline_data_streams", return_value=[])
     mock_backend = Mock(spec=RunnerBackend)
-    mock_resolver = Mock(spec=ExpressionResolver)
-    mock_backend.get_expression_resolver.return_value = mock_resolver
-    mock_resolver.resolve_named_variable_der_setting_max_w.return_value = 5000
     mock_backend.get_end_device_metadata.side_effect = Exception("DB error")
 
     active_test_procedure = generate_class_instance(
@@ -280,12 +274,6 @@ async def test_get_active_runner_status_end_device_metadata_handles_errors(mocke
     runner_status = await status.get_active_runner_status(active_test_procedure, Mock(), Mock(), mock_backend, None)
 
     assert runner_status.end_device_metadata is None
-
-    mock_backend.get_expression_resolver.assert_called_once()
-    assert len(mock_resolver.mock_calls) >= 1
-    mock_resolver.resolve_named_variable_der_setting_max_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_charge_rate_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_discharge_rate_w.assert_called_once()
 
 
 def test_get_runner_status(example_client_interaction: ClientInteraction):
@@ -373,9 +361,7 @@ async def test_get_active_runner_status_with_cropping(mocker):
     now = BASIS
     mocker.patch("cactus_runner.app.status.run_check", return_value=CheckResult(True, "Check passed"))
     mock_backend = Mock(spec=RunnerBackend)
-    mock_resolver = Mock(spec=ExpressionResolver)
-    mock_backend.get_expression_resolver.return_value = mock_resolver
-    mock_resolver.resolve_named_variable_der_setting_max_w.return_value = 5000
+    mock_backend.get_der_settings.return_value = None
 
     mock_get_timeline_streams = mocker.patch("cactus_runner.app.status.get_timeline_data_streams")
     mock_timeline_data = [generate_class_instance(TimelineDataStreamEntry)]
@@ -440,8 +426,3 @@ async def test_get_active_runner_status_with_cropping(mocker):
 
     assert runner_status.timeline is not None
     assert runner_status.timeline.data_streams == mock_timeline_data
-
-    mock_backend.get_expression_resolver.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_discharge_rate_w.assert_called_once()
-    mock_resolver.resolve_named_variable_der_setting_max_charge_rate_w.assert_called_once()

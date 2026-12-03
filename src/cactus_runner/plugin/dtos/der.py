@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import NamedTuple
 
 from dataclass_wizard import JSONWizard
 from envoy_schema.server.schema.sep2.der import (
@@ -18,6 +19,7 @@ from envoy_schema.server.schema.sep2.der import (
 )
 
 __all__ = [
+    "DERSettingLimit",
     "SiteDERSetting",
     "SiteDERStatus",
     "SiteDERRating",
@@ -27,6 +29,15 @@ __all__ = [
     "SiteDERAvailabilityFinalReport",
     "SiteDERFinalReport",
 ]
+
+
+class DERSettingLimit(NamedTuple):
+    watts: Decimal
+    source: str  # The DERSettings field the value came from, eg setMaxChargeRateW
+
+
+def _to_watts(value: int | None, pow10_multiplier: int | None) -> Decimal | None:
+    return None if value is None else Decimal(value).scaleb(pow10_multiplier or 0)
 
 
 @dataclass(slots=True, frozen=True)
@@ -58,6 +69,25 @@ class SiteDERSetting:
     # Storage extension
     min_wh_value: int | None
     vpp_modes_enabled: int | None
+
+    def set_max_w(self) -> Decimal | None:
+        return _to_watts(self.max_w_value, self.max_w_multiplier)
+
+    def max_import_w(self) -> DERSettingLimit | None:
+        """The maxImportW named variable: setMaxChargeRateW, else setMaxW"""
+        charge_rate_w = _to_watts(self.max_charge_rate_w_value, self.max_charge_rate_w_multiplier)
+        if charge_rate_w is not None:
+            return DERSettingLimit(charge_rate_w, "setMaxChargeRateW")
+        set_max_w = self.set_max_w()
+        return DERSettingLimit(set_max_w, "setMaxW") if set_max_w is not None else None
+
+    def max_export_w(self) -> DERSettingLimit | None:
+        """The maxExportW named variable: setMaxDischargeRateW, else setMaxW"""
+        discharge_rate_w = _to_watts(self.max_discharge_rate_w_value, self.max_discharge_rate_w_multiplier)
+        if discharge_rate_w is not None:
+            return DERSettingLimit(discharge_rate_w, "setMaxDischargeRateW")
+        set_max_w = self.set_max_w()
+        return DERSettingLimit(set_max_w, "setMaxW") if set_max_w is not None else None
 
 
 @dataclass(slots=True, frozen=True)
