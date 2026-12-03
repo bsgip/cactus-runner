@@ -35,7 +35,10 @@ def test_reading_type_from_site_reading_type():
 
     reading_type = ReadingType.from_site_reading_type(site_reading_type)
 
-    assert_class_instance_equality(ReadingType, reading_type, site_reading_type)
+    id_fields = {"site_reading_type_id", "aggregator_id", "site_id", "group_id"}
+    assert_class_instance_equality(ReadingType, reading_type, site_reading_type, ignored_properties=id_fields)
+    for id_field in id_fields:
+        assert getattr(reading_type, id_field) == str(getattr(site_reading_type, id_field))
 
 
 def test_reading_type_serialisation():
@@ -51,7 +54,7 @@ def test_site_from_envoy_site():
 
     site = Site.from_site(envoy_site)
 
-    assert site.site_id == envoy_site.site_id
+    assert site.site_id == str(envoy_site.site_id)
     assert site.nmi == envoy_site.nmi
     assert site.created_time == envoy_site.created_time
     assert site.device_category == envoy_site.device_category

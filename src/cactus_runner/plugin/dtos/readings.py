@@ -59,13 +59,11 @@ class SiteReadingTypeFinalReport(JSONWizard):
     data for reports.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_reading_type_id: int
-    aggregator_id: int
-    site_id: int
+    site_reading_type_id: str
+    aggregator_id: str
+    site_id: str
     mrid: str
-    group_id: int
+    group_id: str
     group_mrid: str
 
     uom: UomType

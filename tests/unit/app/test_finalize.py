@@ -18,12 +18,11 @@ from cactus_runner.app import finalize
 from cactus_runner.app.timeline import Timeline
 from cactus_runner.models import (
     CheckResult,
-    ReadingType,
     ReportingData,
     ReportingData_v1,
     RunnerState,
-    Site,
 )
+from cactus_runner.plugin import dtos
 
 DT_NOW = datetime.now(UTC)
 
@@ -228,7 +227,7 @@ async def test_generate_json_reporting_data(version):
             for i in range(num)
         }
 
-    def fake_readings(reading_types: list[ReadingType]):
+    def fake_readings(reading_types: list[dtos.SiteReadingTypeFinalReport]):
         NUMBER_OF_READINGS = 5
         sample_df = pd.DataFrame(
             {
@@ -238,17 +237,17 @@ async def test_generate_json_reporting_data(version):
         )
         return {rt: sample_df for rt in reading_types}
 
-    def fake_reading_counts(reading_types: list[ReadingType]):
+    def fake_reading_counts(reading_types: list[dtos.SiteReadingTypeFinalReport]):
         return {rt: random.randrange(10, 500) for rt in reading_types}
 
     runner_state = RunnerState()
     checks = check_results()
     site_reading_type_counts = 3
     site_count = 5
-    reading_types = [generate_class_instance(ReadingType) for _ in range(site_reading_type_counts)]
+    reading_types = [generate_class_instance(dtos.SiteReadingTypeFinalReport) for _ in range(site_reading_type_counts)]
     readings = fake_readings(reading_types)
     reading_counts = fake_reading_counts(reading_types)
-    sites = [generate_class_instance(Site) for _ in range(site_count)]
+    sites = [generate_class_instance(dtos.SiteFinalReport, generate_relationships=True) for _ in range(site_count)]
     timeline = None
     errors = []
     warnings = [generate_class_instance(WarningEntry, seed=i) for i in range(2)]
@@ -274,11 +273,8 @@ async def test_generate_json_reporting_data(version):
     assert_class_instance_equality(RunnerState, runner_state, reporting_data.runner_state)
     assert len(checks) == len(reporting_data.check_results)
     assert len(readings) == len(reporting_data.readings)
-    assert_list_type(Site, sites, count=site_count)
-    assert_list_type(Site, reporting_data.sites, count=site_count)
-    for expected, actual in zip(sites, reporting_data.sites, strict=True):
-        assert_class_instance_equality(Site, expected, actual)
-
+    assert_list_type(dtos.SiteFinalReport, reporting_data.sites, count=site_count)
+    assert sites == reporting_data.sites
     assert_class_instance_equality(Timeline, timeline, reporting_data.timeline)
     assert_class_instance_equality(list[WarningEntry], warnings, reporting_data.warnings)
 

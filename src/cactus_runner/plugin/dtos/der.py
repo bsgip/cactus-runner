@@ -139,10 +139,8 @@ class SiteDERRatingFinalReport(JSONWizard):
     convenience.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_der_rating_id: int
-    site_id: int
+    site_der_rating_id: str
+    site_id: str
     created_time: datetime
     changed_time: datetime
     modes_supported: DERControlType | None
@@ -203,10 +201,8 @@ class SiteDERSettingFinalReport(JSONWizard):
     convenience.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_der_setting_id: int
-    site_id: int
+    site_der_setting_id: str
+    site_id: str
     created_time: datetime
     changed_time: datetime
     modes_enabled: DERControlType | None
@@ -269,10 +265,8 @@ class SiteDERAvailabilityFinalReport(JSONWizard):
     convenience.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_der_availability_id: int
-    site_id: int
+    site_der_availability_id: str
+    site_id: str
     created_time: datetime
     changed_time: datetime
     availability_duration_sec: int | None
@@ -293,10 +287,8 @@ class SiteDERStatusFinalReport(JSONWizard):
     convenience.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_der_status_id: int
-    site_id: int
+    site_der_status_id: str
+    site_id: str
     created_time: datetime
     changed_time: datetime
     alarm_status: AlarmStatusType | None
@@ -326,9 +318,7 @@ class SiteDERFinalReport(JSONWizard):
     convenience.
     """
 
-    # TODO: All ids here are currently integer type, to enable backward compatiblity for reporting.
-    # To fit in with different backends the ids should become string.
-    site_id: int
+    site_id: str
     created_time: datetime
     changed_time: datetime
     site_der_rating: SiteDERRatingFinalReport | None
