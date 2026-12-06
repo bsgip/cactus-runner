@@ -12,6 +12,11 @@ from cactus_runner.plugin.backends.hookspec import (
     hookimpl,
     project_name,
 )
+from cactus_runner.plugin.backends.models import RunnerBackendTestContext
+
+
+def mock_context() -> RunnerBackendTestContext:
+    return Mock(spec=RunnerBackendTestContext)
 
 
 @pytest.mark.anyio
@@ -83,7 +88,7 @@ async def test_backend_provider_returns_first_backend():
 
     provider = BackendProvider(pm)
 
-    result = await provider.create_backend(context=None)
+    result = await provider.create_backend(context=mock_context())
 
     assert result is backend1
 
@@ -102,13 +107,30 @@ async def test_backend_provider_raises_when_no_backend_available():
     provider = BackendProvider(pm)
 
     with pytest.raises(RuntimeError, match="No backend plugin available"):
-        await provider.create_backend(context=None)
+        await provider.create_backend(context=mock_context())
 
 
 class CustomPlugin:
+    def __init__(self, healthy: bool = True) -> None:
+        self.healthy = healthy
+        self.reset_state_calls = 0
+        self.reset_playlist_state_calls = 0
+
     @hookimpl(tryfirst=True)
     async def create_backend(self, context):
         return "custom-backend"
+
+    @hookimpl(tryfirst=True)
+    async def reset_state(self):
+        self.reset_state_calls += 1
+
+    @hookimpl(tryfirst=True)
+    async def reset_playlist_state(self):
+        self.reset_playlist_state_calls += 1
+
+    @hookimpl(tryfirst=True)
+    async def is_healthy(self):
+        return self.healthy
 
     @hookimpl(tryfirst=True)
     async def startup(self):
@@ -135,7 +157,7 @@ async def test_custom_plugin_is_selected_before_default_plugin():
     pm.register(CustomPlugin())
 
     provider = BackendProvider(pm)
-    backend = await provider.create_backend(context=None)
+    backend = await provider.create_backend(context=mock_context())
 
     assert backend == "custom-backend"
 
@@ -157,7 +179,7 @@ async def test_create_plugin_manager_registers_default_plugin():
     try:
         with patch("cactus_runner.plugin.backends.hookspec.initialise_database_connection"):
             await pm.ahook.startup()
-        backends = await pm.ahook.create_backend(context=None)
+        backends = await pm.ahook.create_backend(context=mock_context())
 
         assert len(backends) == 1
     finally:
@@ -191,7 +213,7 @@ async def test_default_envoy_plugin_does_not_need_env_until_startup(monkeypatch)
     plugin = DefaultEnvoyPlugin()
 
     with pytest.raises(RuntimeError, match="startup"):
-        await plugin.create_backend(context=None)
+        await plugin.create_backend(context=mock_context())
 
     await plugin.shutdown()
 
@@ -218,3 +240,86 @@ async def test_default_envoy_plugin_startup_requires_admin_auth(monkeypatch, use
             await plugin.startup()
 
     mock_initialise.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_backend_provider_reset_hooks_dispatch_to_plugins():
+    """Verifies reset_state / reset_playlist_state are dispatched as plugin hooks (no backend / context needed)"""
+    pm = apluggy.PluginManager(project_name)
+    pm.add_hookspecs(BackendSpec)
+    plugin = CustomPlugin()
+    pm.register(plugin)
+
+    provider = BackendProvider(pm)
+    await provider.reset_state()
+    assert (plugin.reset_state_calls, plugin.reset_playlist_state_calls) == (1, 0)
+    await provider.reset_playlist_state()
+    assert (plugin.reset_state_calls, plugin.reset_playlist_state_calls) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "plugin_health, expected",
+    [([True], True), ([False], False), ([True, True], True), ([True, False], False), ([False, False], False)],
+)
+@pytest.mark.anyio
+async def test_backend_provider_is_healthy_requires_all_plugins_healthy(plugin_health, expected):
+    pm = apluggy.PluginManager(project_name)
+    pm.add_hookspecs(BackendSpec)
+    for healthy in plugin_health:
+        pm.register(CustomPlugin(healthy=healthy))
+
+    assert await BackendProvider(pm).is_healthy() is expected
+
+
+@pytest.mark.anyio
+async def test_default_envoy_plugin_reset_hooks():
+    """Verifies DefaultEnvoyPlugin implements the reset hooks using the envoy DB / admin client"""
+    admin_client = Mock()
+    plugin = DefaultEnvoyPlugin(admin_client=admin_client)
+
+    with (
+        patch("cactus_runner.plugin.backends.hookspec.reset_db") as mock_reset_db,
+        patch("cactus_runner.plugin.backends.hookspec.reset_playlist_db") as mock_reset_playlist_db,
+    ):
+        await plugin.reset_state()
+        mock_reset_db.assert_awaited_once_with()
+        mock_reset_playlist_db.assert_not_called()
+
+        await plugin.reset_playlist_state()
+        mock_reset_playlist_db.assert_awaited_once_with(admin_client)
+
+
+@pytest.mark.anyio
+async def test_default_envoy_plugin_reset_playlist_requires_startup():
+    with pytest.raises(RuntimeError, match="startup"):
+        await DefaultEnvoyPlugin().reset_playlist_state()
+
+
+@pytest.mark.anyio
+async def test_backend_provider_register_aggregator_returns_first_result():
+    pm = AsyncMock()
+    pm.ahook.register_aggregator.return_value = ["11", "22"]
+
+    result = await BackendProvider(pm).register_aggregator(lfdi="abc", subscription_domain="example.com")
+
+    assert result == "11"
+    pm.ahook.register_aggregator.assert_awaited_once_with(lfdi="abc", subscription_domain="example.com")
+
+
+@pytest.mark.anyio
+async def test_backend_provider_register_aggregator_raises_when_no_backend_available():
+    pm = AsyncMock()
+    pm.ahook.register_aggregator.return_value = []
+
+    with pytest.raises(RuntimeError, match="No backend plugin available"):
+        await BackendProvider(pm).register_aggregator(lfdi=None, subscription_domain=None)
+
+
+@pytest.mark.anyio
+async def test_default_envoy_plugin_register_aggregator():
+    plugin = DefaultEnvoyPlugin(admin_client=Mock())
+    with patch(
+        "cactus_runner.plugin.backends.hookspec.register_aggregator", AsyncMock(return_value="5")
+    ) as mock_register:
+        assert await plugin.register_aggregator(lfdi="abc", subscription_domain=None) == "5"
+    mock_register.assert_awaited_once_with("abc", None)

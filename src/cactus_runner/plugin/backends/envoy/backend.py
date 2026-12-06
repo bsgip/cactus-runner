@@ -36,8 +36,6 @@ from cactus_runner.app.envoy_common import (
     get_runtime_server_config_history,
     get_sites,
 )
-from cactus_runner.app.health import is_admin_api_healthy, is_db_healthy
-from cactus_runner.app.precondition import register_aggregator, reset_db, reset_playlist_db
 from cactus_runner.app.readings import MANDATORY_READING_SPECIFIERS, get_readings
 from cactus_runner.app.warning import run_post_test_analysers
 from cactus_runner.plugin import dtos
@@ -112,31 +110,6 @@ class EnvoyBackend(RunnerBackend):
     def get_expression_resolver(self) -> EnvoyResolver:
         """Return an instance of an Envoy ExpressionResolver with the DB session attached."""
         return EnvoyResolver(session_factory=self._session_factory)
-
-    async def reset_playlist_state(self) -> None:
-        """Wrapper for reset_playlist_db."""
-        await reset_playlist_db(self._admin_client)
-
-    async def reset_state(self) -> None:
-        """Performs a full db reset."""
-        logger.debug("Resetting envoy database")
-        await reset_db()
-
-    async def is_healthy(self) -> bool:
-        """Wrapping the db and client health checks."""
-        try:
-            async with self._session_factory() as session:
-                db_healthy = await is_db_healthy(session)
-
-            client_healthy = await is_admin_api_healthy(self._admin_client)
-            return db_healthy and client_healthy
-        except Exception as exc:
-            logger.error("Backend healthcheck failed.", exc_info=exc)
-            return False
-
-    async def register_aggregator(self, lfdi: str | None, subscription_domain: str | None) -> str:
-        """Returns the aggregator ID that should be used for registering devices"""
-        return await register_aggregator(lfdi, subscription_domain)
 
     # ------------------------------------------------------------------
     # Sites

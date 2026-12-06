@@ -111,7 +111,7 @@ async def test_initialise_handler(
     mock_request.app[APPKEY_RUNNER_STATE].active_test_procedure = None
     mock_request.app[APPKEY_RUNNER_STATE].client_interactions = []
 
-    mock_backend.register_aggregator.return_value = 1
+    mock_provider.register_aggregator.return_value = "1"
     mock_attempt_apply_actions = mocker.patch("cactus_runner.app.handler.attempt_apply_actions")
     start_result = MagicMock()
     start_result.success = True
@@ -142,8 +142,8 @@ async def test_initialise_handler(
         mock_request.app[APPKEY_RUNNER_STATE].client_interactions[0].interaction_type
         == ClientInteractionType.TEST_PROCEDURE_INIT
     )
-    mock_backend.reset_state.assert_called_once()
-    mock_backend.register_aggregator.assert_called_once()
+    mock_provider.reset_state.assert_awaited_once()
+    mock_provider.register_aggregator.assert_awaited_once()
     mock_attempt_apply_actions.assert_called_once()
     if is_immediate_start:
         mock_attempt_start_for_state.assert_called_once()
@@ -241,7 +241,7 @@ async def test_new_init_handler_conflict_response_if_certificate_clash():
     mock_request.app[APPKEY_RUNNER_STATE].active_test_procedure = None
     mock_request.app[APPKEY_RUNNER_STATE].client_interactions = []
 
-    mock_backend.register_aggregator.return_value = 1
+    mock_provider.register_aggregator.return_value = "1"
 
     # Act
     raw_response = await handler.initialise_handler(request=mock_request)
@@ -298,7 +298,7 @@ async def test_new_init_handler_bad_request_invalid_test_procedure():
     mock_request.app[APPKEY_RUNNER_STATE].active_test_procedure = None
     mock_request.app[APPKEY_RUNNER_STATE].client_interactions = []
 
-    mock_backend.register_aggregator.return_value = 1
+    mock_provider.register_aggregator.return_value = "1"
 
     # Act
     raw_response = await handler.initialise_handler(request=mock_request)
@@ -332,7 +332,7 @@ async def test_new_init_handler_precondition_failed_response_if_preconditions_fa
     mock_request.app[APPKEY_RUNNER_STATE].active_test_procedure = None
     mock_request.app[APPKEY_RUNNER_STATE].client_interactions = []
 
-    mock_backend.register_aggregator.return_value = 1
+    mock_provider.register_aggregator.return_value = "1"
     mock_attempt_apply_actions = mocker.patch(
         "cactus_runner.app.handler.attempt_apply_actions", side_effect=precondition_failure
     )
@@ -346,8 +346,8 @@ async def test_new_init_handler_precondition_failed_response_if_preconditions_fa
     assert raw_response.text.startswith("Failed to apply preconditions")
     assert raw_response.status == http.HTTPStatus.PRECONDITION_FAILED
 
-    mock_backend.reset_state.assert_called_once()
-    mock_backend.register_aggregator.assert_called_once()
+    mock_provider.reset_state.assert_awaited_once()
+    mock_provider.register_aggregator.assert_awaited_once()
     mock_attempt_apply_actions.assert_called_once()
 
 
@@ -393,7 +393,7 @@ async def test_new_init_handler_immediate_start_failure(start_result: handler.St
     mock_request.app[APPKEY_RUNNER_STATE].active_test_procedure = None
     mock_request.app[APPKEY_RUNNER_STATE].client_interactions = []
 
-    mock_backend.register_aggregator.return_value = 1
+    mock_provider.register_aggregator.return_value = "1"
     mock_attempt_apply_actions = mocker.patch("cactus_runner.app.handler.attempt_apply_actions")
     mock_attempt_start_for_state = mocker.patch(
         "cactus_runner.app.handler.attempt_start_for_state", return_value=start_result
@@ -410,8 +410,8 @@ async def test_new_init_handler_immediate_start_failure(start_result: handler.St
     )
     assert raw_response.status == start_result.status
 
-    mock_backend.reset_state.assert_called_once()
-    mock_backend.register_aggregator.assert_called_once()
+    mock_provider.reset_state.assert_awaited_once()
+    mock_provider.register_aggregator.assert_awaited_once()
     mock_attempt_apply_actions.assert_called_once()
     mock_attempt_start_for_state.assert_called_once()
 
@@ -579,7 +579,7 @@ async def test_next_test_handler_success(mocker):
     assert isinstance(body, InitResponseBody)
     assert body.is_started is True
 
-    mock_backend.reset_playlist_state.assert_awaited_once()
+    mock_provider.reset_playlist_state.assert_awaited_once()
     mock_initialize_next_test.assert_awaited_once()
 
 
@@ -619,17 +619,18 @@ async def test_next_test_handler_immediate_start_failure(mocker):
 )
 @pytest.mark.asyncio
 async def test_health_handler(is_db_healthy: bool, is_admin_api_healthy: bool, expected_status):
-    mock_backend = Mock(spec=RunnerBackend)
     mock_provider = Mock(spec=BackendProvider)
-    mock_provider.create_backend = AsyncMock(return_value=mock_backend)
+    mock_provider.is_healthy = AsyncMock(return_value=is_db_healthy and is_admin_api_healthy)
+    mock_provider.create_backend = AsyncMock()
     request = MagicMock()
     request.app = {
         APPKEY_BACKEND_PROVIDER: mock_provider,
     }
-    mock_backend.is_healthy.return_value = is_db_healthy and is_admin_api_healthy
     response = await handler.health_handler(request)
     assert isinstance(response, Response)
     assert response.status == expected_status
+    mock_provider.is_healthy.assert_awaited_once()
+    mock_provider.create_backend.assert_not_called()  # No test context available for health checks
 
 
 @pytest.mark.asyncio
