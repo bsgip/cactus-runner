@@ -4,7 +4,8 @@ import pytest
 
 from cactus_runner.app.database import begin_session, remove_database_connection
 from cactus_runner.app.health import is_admin_api_healthy, is_db_healthy
-from cactus_runner.plugin.backends.envoy import EnvoyAdminClient, EnvoyBackend
+from cactus_runner.plugin.backends.envoy import EnvoyAdminClient
+from cactus_runner.plugin.backends.hookspec import DefaultEnvoyPlugin
 
 
 @pytest.mark.anyio
@@ -12,9 +13,21 @@ async def test_is_db_healthy_no_db():
     remove_database_connection()
     mock_client = mock.Mock(spec=EnvoyAdminClient)
     mock_client.get_aggregators.return_value = True
-    backend = EnvoyBackend(session_factory=begin_session, admin_client=mock_client)
-    result = await backend.is_healthy()
+    plugin = DefaultEnvoyPlugin(admin_client=mock_client)
+    result = await plugin.is_healthy()
     assert result is False
+
+
+@pytest.mark.anyio
+async def test_default_plugin_is_healthy_with_full_stack(envoy_admin_client, pg_base_config):
+    plugin = DefaultEnvoyPlugin(admin_client=envoy_admin_client)
+    assert await plugin.is_healthy() is True
+
+
+@pytest.mark.anyio
+async def test_default_plugin_is_healthy_before_startup():
+    """Without startup() there is no admin client - this should report unhealthy rather than raise"""
+    assert await DefaultEnvoyPlugin().is_healthy() is False
 
 
 @pytest.mark.anyio

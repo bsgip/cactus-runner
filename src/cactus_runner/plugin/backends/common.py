@@ -39,42 +39,6 @@ class RunnerBackend(Protocol):
         """
         ...
 
-    async def reset_playlist_state(self) -> None:
-        """Perform operations to reset state as part of a backend's participation in delivering playlist tests.
-
-        Expectation is that this reset is not as drastic as that as part of a full state reset. Reusable resources
-        between subsequent tests should be retained.
-        """
-        ...
-
-    async def reset_state(self) -> None:
-        """Perform a more drastic reset of state typically as part of starting a test.
-
-        An example of this would be to remove all DB entries made for an aggregator and attached resources.
-        In the example of default envoy, it is a DB reset.
-        """
-        ...
-
-    async def is_healthy(self) -> bool:
-        """Called whenever a health check is performed.
-
-        It is advisable to return the False whenever a service is found to be unresponsive.
-        """
-        ...
-
-    async def register_aggregator(self, lfdi: str | None, subscription_domain: str | None) -> str:
-        """Registers an aggregator within the backend.
-
-        Args:
-            lfdi: Corresponding to the certificate that the aggregator client will be using.
-            subscription_domain: Used to provide clear ownership of a domain by a designated
-                aggregator client for later verification against subscription notificationURIs.
-
-        Returns:
-            The aggregator ID that should be used for registering devices.
-        """
-        ...
-
     # ------------------------------------------------------------------
     # Sites
     # ------------------------------------------------------------------

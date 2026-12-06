@@ -60,11 +60,6 @@ from cactus_runner.plugin.backends.common import RunnerBackend
 
 class MyCustomPlugin:
     @hookimpl
-    async def create_backend(self, context: RunnerBackendTestContext | None) -> RunnerBackend:
-        """Instantiates and returns the custom RunnerBackend for a test run."""
-        return MyCustomBackend(test_context=context)
-
-    @hookimpl
     async def startup(self) -> None:
         """Performs initial startup health checks or connection initialisations before the app starts.
         Raise an exception to halt startup if dependencies are unavailable.
@@ -75,7 +70,51 @@ class MyCustomPlugin:
     async def shutdown(self) -> None:
         """Executes cleanup logic during runner shutdown (e.g. closing client sessions, connection pools)."""
         await cleanup_resources()
+
+    @hookimpl
+    async def is_healthy(self) -> bool:
+        """Health check (independent of any test). Return False if backing services are unresponsive."""
+        return await external_service_is_responsive()
+
+    @hookimpl
+    async def reset_state(self) -> None:
+        """Full wipe / reset of backend state at test initialisation (before any test is active)."""
+        await wipe_everything()
+
+    @hookimpl
+    async def reset_playlist_state(self) -> None:
+        """Lightweight reset between playlist tests (before the next test is active). Retain the aggregator."""
+        await wipe_test_specific_data()
+
+    @hookimpl
+    async def register_aggregator(self, lfdi: str | None, subscription_domain: str | None) -> str:
+        """Registers the aggregator (lfdi is None for device certificates). Returns the aggregator ID, which
+        becomes RunnerBackendTestContext.client_aggregator_id."""
+        return await create_aggregator(lfdi, subscription_domain)
+
+    @hookimpl
+    async def create_backend(self, context: RunnerBackendTestContext) -> RunnerBackend:
+        """Instantiates and returns the custom RunnerBackend for the active test run (context is never None)."""
+        return MyCustomBackend(test_context=context)
 ```
+
+### Hook Lifecycle
+
+Hooks fall into two groups, which determines whether a `RunnerBackendTestContext` is available:
+
+| Hook | When it is called | Test context? |
+| :--- | :--- | :--- |
+| `startup()` | Once, at application start. | No |
+| `is_healthy()` | Whenever the runner health endpoint is polled. | No |
+| `reset_state()` | Test initialisation, before the aggregator is registered or preconditions applied. | No |
+| `register_aggregator(lfdi, subscription_domain)` | Test initialisation, straight after `reset_state()`. | No (its result feeds the context) |
+| `reset_playlist_state()` | Advancing to the next playlist test, after the previous test is finalised. | No |
+| `create_backend(context)` | Whenever a handler needs to interact with the backend for the **active** test procedure. | **Always** |
+| `shutdown()` | Once, at application cleanup. | No |
+
+`create_backend` may be called many times over a single test (once per request / periodic tick), so backends should be cheap to construct; share long-lived resources (connection pools, clients) from the plugin instance. A `RunnerBackend` is therefore always scoped to a test and can rely on its context.
+
+If several plugins are registered, the first plugin's results are used for `create_backend` and `register_aggregator`. `reset_state`, `reset_playlist_state`, `startup` and `shutdown` are called on every plugin, and `is_healthy` is only `True` if every plugin reports healthy.
 
 ### Registering a Plugin
 
@@ -164,13 +203,10 @@ def map_site_control_write_to_request(control: dtos.SiteControlWrite) -> dict[st
 To support test execution, your backend implementation must satisfy the requirements of [action.py](src/cactus_runner/app/action.py), [check.py](src/cactus_runner/app/check.py), and [status.py](src/cactus_runner/app/status.py).
 
 ### 4.1. Action Core Requirements
-Actions represent mutations and configuration changes triggered before or during a test step:
+Actions represent mutations and configuration changes triggered before or during a test step. (State resets and aggregator registration happen outside a test procedure, so they are plugin hooks rather than `RunnerBackend` methods; see [Hook Lifecycle](#hook-lifecycle).)
 
 | Method | Description |
 | :--- | :--- |
-| `reset_state()` | Full wipe and reset of backend state (executed at test initialisation/precondition). |
-| `reset_playlist_state()` | Lightweight reset between tests during playlist execution (retaining reusable client entities). |
-| `register_aggregator(lfdi, subscription_domain)` | Registers an aggregator client certificate identity and domain; returns aggregator string ID. |
 | `register_site(site: SiteWrite)` | Persists an EndDevice / Site (idempotent if LFDI exists). |
 | `update_site_post_rate(site_id, post_rate_seconds)` | Modifies the site's `postRate` interval in seconds. |
 | `create_site_control_group(group: SiteControlGroupWrite)` | Creates a new DERProgram / FSA group. Returns group ID. |
@@ -202,9 +238,8 @@ Checks inspect backend state and compare it against test definitions:
 ---
 
 ### 4.3. Status Core Requirements
-Status methods are polled continuously by the UI and test orchestrator:
+Status methods are polled continuously by the UI and test orchestrator. (Health checks are the `is_healthy` plugin hook; see [Hook Lifecycle](#hook-lifecycle).)
 
-* `is_healthy() -> bool`: Returns `True` if the backend and its backing services are responsive; `False` otherwise.
 * `get_end_device_metadata() -> EndDeviceMetadata | None`: Returns active EndDevice metadata (LFDI, SFDI, device ID, registration pin) used by [status.py](src/cactus_runner/app/status.py) to build `RunnerStatus`.
 * `get_expression_resolver() -> ExpressionResolver`: Provides the resolver used for calculating active limit lines (e.g. `upper_max_w`, `lower_max_w`) in real-time UI timeline updates.
 

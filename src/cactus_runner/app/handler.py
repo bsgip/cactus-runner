@@ -329,9 +329,8 @@ async def initialise_handler(request: web.Request) -> web.Response:  # noqa: C90
     # Reset backend state
     # This must happen before the aggregator is registered or any test preconditions applied
     provider = request.app[APPKEY_BACKEND_PROVIDER]
-    backend_no_context = await provider.create_backend(context=None)
     logger.debug("Resetting backend state")
-    await backend_no_context.reset_state()
+    await provider.reset_state()
 
     # Get the certificate of the aggregator to register
     aggregator_certificate = run_request.run_group.test_certificates.aggregator
@@ -375,7 +374,7 @@ async def initialise_handler(request: web.Request) -> web.Response:  # noqa: C90
         )
 
     # Now install the certificate we intend to use
-    client_aggregator_id = await backend_no_context.register_aggregator(
+    client_aggregator_id = await provider.register_aggregator(
         lfdi=aggregator_lfdi, subscription_domain=subscription_domain
     )
     if aggregator_lfdi is None:
@@ -590,8 +589,7 @@ async def next_test_handler(request: web.Request) -> web.Response:
 
     # Do a partial clear of the DB for the next test (preserves aggregator/certs)
     provider = request.app[APPKEY_BACKEND_PROVIDER]
-    backend = await provider.create_backend(context=None)
-    await backend.reset_playlist_state()
+    await provider.reset_playlist_state()
 
     try:
         is_started = await initialize_next_test(
@@ -629,8 +627,7 @@ async def health_handler(request: web.Request) -> web.Response:
         aiohttp.web.Response: No response body - Either a HTTP 200 on success or 503 on failure.
     """
     provider = request.app[APPKEY_BACKEND_PROVIDER]
-    backend = await provider.create_backend(context=None)
-    if await backend.is_healthy():
+    if await provider.is_healthy():
         return web.Response(status=http.HTTPStatus.OK)
     else:
         return web.Response(status=http.HTTPStatus.SERVICE_UNAVAILABLE)
