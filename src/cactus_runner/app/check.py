@@ -472,21 +472,21 @@ def do_field_exists_check(
         soft_checker.add(f"{field.alias} MUST be unset but is currently specified as: {actual_value}")
 
 
-def do_presence_matches_check(
+def do_setting_has_rating_check(
     soft_checker: SoftChecker, setting_name: str, setting: int | None, rating_name: str, rating: int | None
 ) -> None:
-    """Checks that a DERSettings value and its DERCapability equivalent are either both set or both unset."""
+    """Checks that a set DERSettings value has its DERCapability equivalent set. An unset DERSettings value is always
+    acceptable (regardless of whether the DERCapability equivalent is set)."""
     if setting is not None and rating is None:
         soft_checker.add(f"DERSetting.{setting_name} is set but DERCapability.{rating_name} is missing")
-    elif setting is None and rating is not None:
-        soft_checker.add(f"DERCapability.{rating_name} is set but DERSetting.{setting_name} is missing")
 
 
 def do_settings_within_capability_check(
     soft_checker: SoftChecker, der_settings: dtos.SiteDERSetting, der_rating: dtos.SiteDERRating
 ) -> None:
     """Checks that every value in der_settings is within the limits of the equivalent value in der_rating (if there is
-    an equivalent). Values that are set in only one of der_settings / der_rating are failures.
+    an equivalent). Values that are set in der_settings but not in der_rating are failures (values only set in
+    der_rating are acceptable).
 
     soft_checker: Will report any failures into this object
     der_settings: The settings to check
@@ -495,7 +495,7 @@ def do_settings_within_capability_check(
     for e in DER_VALUE_EQUIVALENTS:
         raw_setting: int | None = getattr(der_settings, e.value_property)
         raw_rating: int | None = getattr(der_rating, e.value_property)
-        do_presence_matches_check(soft_checker, e.setting_name, raw_setting, e.rating_name, raw_rating)
+        do_setting_has_rating_check(soft_checker, e.setting_name, raw_setting, e.rating_name, raw_rating)
         if raw_setting is None or raw_rating is None:
             continue
 
@@ -512,7 +512,7 @@ def do_settings_within_capability_check(
     for m in DER_MODES_EQUIVALENTS:
         enabled: int | None = getattr(der_settings, m.setting_property)
         supported: int | None = getattr(der_rating, m.rating_property)
-        do_presence_matches_check(soft_checker, m.setting_name, enabled, m.rating_name, supported)
+        do_setting_has_rating_check(soft_checker, m.setting_name, enabled, m.rating_name, supported)
         if enabled is None or supported is None:
             continue
 
