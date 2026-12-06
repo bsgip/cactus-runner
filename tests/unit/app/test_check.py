@@ -854,14 +854,14 @@ async def test_check_der_settings_contents_value_vs_capability(
 async def test_check_der_settings_contents_presence_vs_capability(
     setting_prop: str, rating_prop: str, setting_name: str, rating_name: str, value: int
 ):
-    """Values set in only one of DERSettings/DERCapability are failures (including when the value is 0)"""
+    """Values set in DERSettings but not DERCapability are failures (including when the value is 0). Values set only
+    in DERCapability are acceptable"""
     setting, rating = generate_der_settings_and_rating({setting_prop: value}, {rating_prop: None})
     result = await do_der_settings_vs_rating_check(setting, rating)
     assert result == CheckResult(False, f"DERSetting.{setting_name} is set but DERCapability.{rating_name} is missing")
 
     setting, rating = generate_der_settings_and_rating({setting_prop: None}, {rating_prop: value})
-    result = await do_der_settings_vs_rating_check(setting, rating)
-    assert result == CheckResult(False, f"DERCapability.{rating_name} is set but DERSetting.{setting_name} is missing")
+    assert_check_result(await do_der_settings_vs_rating_check(setting, rating), True)
 
     setting, rating = generate_der_settings_and_rating({setting_prop: None}, {rating_prop: None})
     assert_check_result(await do_der_settings_vs_rating_check(setting, rating), True)
