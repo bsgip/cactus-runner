@@ -84,7 +84,8 @@ class ExpressionResolver(Protocol):
 
     async def resolve_named_variable_der_setting_max_import_w(self) -> float:
         """Resolve the $setMaxImportW in a test definition.
-        Directional import limit: prefer the asymmetric setMaxChargeRateW, falling back to the mandatory setMaxW
+        Directional import limit: DERSetting.setMaxChargeRateW if set, otherwise DERCapability.rtgMaxChargeRateW if set,
+        otherwise DERSetting.setMaxW. A zero value is treated as not set.
 
         Raises:
             raise UnresolvableVariableError when unable to resolve
@@ -93,7 +94,7 @@ class ExpressionResolver(Protocol):
 
     async def resolve_named_variable_der_setting_max_export_w(self) -> float:
         """Resolve the $setMaxExportW in a test definition.
-        Directional export limit: prefer the asymmetric setMaxDischargeRateW, falling back to the mandatory setMaxW
+        Directional export limit: DERSetting.setMaxW. A zero value is treated as not set.
 
         Raises:
             raise UnresolvableVariableError when unable to resolve

@@ -40,6 +40,12 @@ def _to_watts(value: int | None, pow10_multiplier: int | None) -> Decimal | None
     return None if value is None else Decimal(value).scaleb(pow10_multiplier or 0)
 
 
+def _to_nonzero_watts(value: int | None, pow10_multiplier: int | None) -> Decimal | None:
+    """As per _to_watts but a zero value is treated as missing (None)"""
+    watts = _to_watts(value, pow10_multiplier)
+    return None if watts is None or watts == 0 else watts
+
+
 @dataclass(slots=True, frozen=True)
 class SiteDERSetting:
     """Represents the current setting values associated with a SiteDER. The SiteDERRating represents
@@ -73,20 +79,24 @@ class SiteDERSetting:
     def set_max_w(self) -> Decimal | None:
         return _to_watts(self.max_w_value, self.max_w_multiplier)
 
-    def max_import_w(self) -> DERSettingLimit | None:
-        """The maxImportW named variable: setMaxChargeRateW, else setMaxW"""
-        charge_rate_w = _to_watts(self.max_charge_rate_w_value, self.max_charge_rate_w_multiplier)
-        if charge_rate_w is not None:
-            return DERSettingLimit(charge_rate_w, "setMaxChargeRateW")
-        set_max_w = self.set_max_w()
+    def max_import_w(self, der_rating: "SiteDERRating | None" = None) -> DERSettingLimit | None:
+        """The maxImportW named variable: DERSetting.setMaxChargeRateW, else DERCapability.rtgMaxChargeRateW, else
+        DERSetting.setMaxW. Zero values are treated as missing."""
+        set_max_charge_rate_w = _to_nonzero_watts(self.max_charge_rate_w_value, self.max_charge_rate_w_multiplier)
+        if set_max_charge_rate_w is not None:
+            return DERSettingLimit(set_max_charge_rate_w, "setMaxChargeRateW")
+        if der_rating is not None:
+            rtg_max_charge_rate_w = _to_nonzero_watts(
+                der_rating.max_charge_rate_w_value, der_rating.max_charge_rate_w_multiplier
+            )
+            if rtg_max_charge_rate_w is not None:
+                return DERSettingLimit(rtg_max_charge_rate_w, "rtgMaxChargeRateW")
+        set_max_w = _to_nonzero_watts(self.max_w_value, self.max_w_multiplier)
         return DERSettingLimit(set_max_w, "setMaxW") if set_max_w is not None else None
 
     def max_export_w(self) -> DERSettingLimit | None:
-        """The maxExportW named variable: setMaxDischargeRateW, else setMaxW"""
-        discharge_rate_w = _to_watts(self.max_discharge_rate_w_value, self.max_discharge_rate_w_multiplier)
-        if discharge_rate_w is not None:
-            return DERSettingLimit(discharge_rate_w, "setMaxDischargeRateW")
-        set_max_w = self.set_max_w()
+        """The maxExportW named variable: DERSetting.setMaxW. A zero value is treated as missing."""
+        set_max_w = _to_nonzero_watts(self.max_w_value, self.max_w_multiplier)
         return DERSettingLimit(set_max_w, "setMaxW") if set_max_w is not None else None
 
 

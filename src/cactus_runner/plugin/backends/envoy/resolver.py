@@ -6,7 +6,10 @@ from envoy.server import model
 from envoy.server.mapper import common
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cactus_runner.plugin.backends.envoy.mappers import map_envoy_site_der_settings_to_dto
+from cactus_runner.plugin.backends.envoy.mappers import (
+    map_envoy_site_der_ratings_to_dto,
+    map_envoy_site_der_settings_to_dto,
+)
 from cactus_runner.plugin.backends.resolver import ExpressionResolver
 from cactus_runner.plugin.backends.uri import ParsedUri
 
@@ -120,9 +123,17 @@ class EnvoyResolver(ExpressionResolver):
     async def resolve_named_variable_der_setting_max_import_w(self) -> float:
         async with self._session_factory() as session:
             site_der_setting = await _select_single_site_der_setting(session, "maxImportW")
-        max_import_w = map_envoy_site_der_settings_to_dto(site_der_setting).max_import_w()
+            try:
+                site_der_rating = await _select_single_site_der_rating(session, "maxImportW")
+            except errors.UnresolvableVariableError:
+                site_der_rating = None  # DERCapability is only a fallback - setMaxW can still be used
+        der_rating_dto = map_envoy_site_der_ratings_to_dto(site_der_rating) if site_der_rating is not None else None
+        max_import_w = map_envoy_site_der_settings_to_dto(site_der_setting).max_import_w(der_rating_dto)
         if max_import_w is None:
-            raise errors.UnresolvableVariableError("Unable to extract setMaxChargeRateW or setMaxW from DERSetting")
+            raise errors.UnresolvableVariableError(
+                "Unable to extract a non zero setMaxChargeRateW, rtgMaxChargeRateW or setMaxW from "
+                + "DERSetting/DERCapability"
+            )
 
         return float(max_import_w.watts)
 
@@ -131,7 +142,7 @@ class EnvoyResolver(ExpressionResolver):
             site_der_setting = await _select_single_site_der_setting(session, "maxExportW")
         max_export_w = map_envoy_site_der_settings_to_dto(site_der_setting).max_export_w()
         if max_export_w is None:
-            raise errors.UnresolvableVariableError("Unable to extract setMaxDischargeRateW or setMaxW from DERSetting")
+            raise errors.UnresolvableVariableError("Unable to extract a non zero setMaxW from DERSetting")
 
         return float(max_export_w.watts)
 

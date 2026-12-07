@@ -55,7 +55,7 @@ DER_SETTINGS = generate_class_instance(
     max_discharge_rate_w_value=4,
     max_discharge_rate_w_multiplier=3,
 )
-DER_SETTINGS_LIMITS = (123, 4000, "setMaxDischargeRateW", 123, "setMaxW")
+DER_SETTINGS_LIMITS = (123, 123, "setMaxW", 123, "setMaxW")
 NO_LIMITS = (None, None, None, None, None)
 
 
