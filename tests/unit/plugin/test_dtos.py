@@ -102,25 +102,49 @@ def test_der_dtos_cover_all_equivalents() -> None:
 
 
 @pytest.mark.parametrize(
-    "overrides, expected_import, expected_export",
+    "overrides, rating_overrides, expected_import, expected_export",
     [
-        # Charge/discharge rates take priority over setMaxW, with multipliers applied
+        # setMaxChargeRateW takes priority for import (multipliers applied). Export is always setMaxW
         (
             {"max_charge_rate_w_value": 3, "max_charge_rate_w_multiplier": 3, "max_discharge_rate_w_value": 4500},
+            {"max_charge_rate_w_value": 7, "max_charge_rate_w_multiplier": 2},
             dtos.DERSettingLimit(Decimal(3000), "setMaxChargeRateW"),
-            dtos.DERSettingLimit(Decimal(4500), "setMaxDischargeRateW"),
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
         ),
-        # Optional rates unset - fall back to setMaxW
+        # setMaxChargeRateW unset - fall back to rtgMaxChargeRateW
         (
             {},
+            {"max_charge_rate_w_value": 7, "max_charge_rate_w_multiplier": 2},
+            dtos.DERSettingLimit(Decimal(700), "rtgMaxChargeRateW"),
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+        ),
+        # setMaxChargeRateW zero - treated as unset
+        (
+            {"max_charge_rate_w_value": 0, "max_charge_rate_w_multiplier": 3},
+            {"max_charge_rate_w_value": 7, "max_charge_rate_w_multiplier": 2},
+            dtos.DERSettingLimit(Decimal(700), "rtgMaxChargeRateW"),
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+        ),
+        # Both charge rates zero / unset - fall back to setMaxW
+        (
+            {"max_charge_rate_w_value": 0},
+            {"max_charge_rate_w_value": 0, "max_charge_rate_w_multiplier": 2},
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+            dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
+        ),
+        (
+            {},
+            None,
             dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
             dtos.DERSettingLimit(Decimal("50.05"), "setMaxW"),
         ),
         # Nothing set
-        ({"max_w_value": None}, None, None),
+        ({"max_w_value": None}, None, None, None),
+        # setMaxW zero is treated as unset
+        ({"max_w_value": 0}, {"max_charge_rate_w_value": None}, None, None),
     ],
 )
-def test_site_der_setting_max_import_export_w(overrides, expected_import, expected_export) -> None:
+def test_site_der_setting_max_import_export_w(overrides, rating_overrides, expected_import, expected_export) -> None:
     settings = replace(
         generate_class_instance(
             dtos.SiteDERSetting,
@@ -133,6 +157,11 @@ def test_site_der_setting_max_import_export_w(overrides, expected_import, expect
         ),
         **overrides,
     )
+    rating = (
+        replace(generate_class_instance(dtos.SiteDERRating), **rating_overrides)
+        if rating_overrides is not None
+        else None
+    )
 
-    assert settings.max_import_w() == expected_import
+    assert settings.max_import_w(rating) == expected_import
     assert settings.max_export_w() == expected_export
