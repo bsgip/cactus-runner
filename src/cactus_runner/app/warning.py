@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from cactus_schema.runner import WarningEntry
 from envoy.server.model.archive.site import ArchiveSiteDERSetting
 from envoy.server.model.archive.site_reading import ArchiveSiteReading, ArchiveSiteReadingType
-from envoy.server.model.site import SiteDERSetting
+from envoy.server.model.site import SiteDERRating, SiteDERSetting
 from envoy.server.model.site_reading import SiteReading, SiteReadingType
 from envoy_schema.server.schema.sep2.types import DataQualifierType, PhaseCode, RoleFlagsType, UomType
 from sqlalchemy import and_, func, inspect, select
@@ -23,6 +23,14 @@ PostTestAnalyser = Callable[[AsyncSession], Awaitable[WarningEntry | None]]
 
 # Site readings include uncontrolled generation/load that isn't bound by setMaxW - this buffer allows for that
 ACTIVE_POWER_MAX_W_BUFFER = 1.25
+
+# Site readings include uncontrolled load (e.g. motors) that isn't bound by setMaxVar - this buffer allows for that
+REACTIVE_POWER_MAX_VAR_BUFFER = 1.25
+
+# Operational frequency tolerance band for the Australian mainland (AEMC Frequency Operating Standard). Readings outside
+# this band are rare in practice and more likely indicate a client reporting error (e.g. wrong multiplier/units)
+FREQUENCY_MIN_HZ = 49.0
+FREQUENCY_MAX_HZ = 51.0
 
 # Deliberately loose - a few dropped intervals are ok, only warn when a reading type is missing a lot of them
 MISSING_INTERVALS_MIN_FRACTION = 0.25  # More than this fraction of the span must be missing...
@@ -184,6 +192,114 @@ async def _analyse_voltage_out_of_range(session: AsyncSession) -> WarningEntry |
         )
 
 
+def _pow10(value: int | None, multiplier: int | None) -> float | None:
+    """Scales a sep2 value/multiplier pair. None if the value isn't set (a missing multiplier is treated as 0)"""
+    if value is None:
+        return None
+    return value * 10 ** (multiplier or 0)
+
+
+def _first_set_value(field: str, *sources: SiteDERSetting | SiteDERRating | None) -> float | None:
+    """Returns the scaled {field}_value/{field}_multiplier from the first source that has it set, otherwise None"""
+    for source in sources:
+        if source is not None:
+            value = _pow10(getattr(source, f"{field}_value"), getattr(source, f"{field}_multiplier"))
+            if value is not None:
+                return value
+    return None
+
+
+async def _analyse_reactive_power_exceeds_max_var(session: AsyncSession) -> WarningEntry | None:
+    """Flags if any reactive power (var) readings received during the test exceed the DER's reactive power limits
+    (with a buffer for uncontrolled load at the site).
+
+    Limits come from DERSettings (setMaxVar / setMaxVarNeg) and fall back to DERCapability (rtgMaxVar / rtgMaxVarNeg)
+    where a setting isn't set. The positive (injection) limit is setMaxVar and the negative (absorption) limit is
+    setMaxVarNeg, which defaults to the positive limit (as per sep2) if unset. setMaxVarNeg is treated as a magnitude
+    so either sign convention is accepted. Sites with no reactive power limits set at all are skipped."""
+    settings_by_site_id = {s.site_id: s for s in (await session.execute(select(SiteDERSetting))).scalars().all()}
+    ratings_by_site_id = {r.site_id: r for r in (await session.execute(select(SiteDERRating))).scalars().all()}
+
+    limits_by_site_id: dict[int, tuple[float | None, float | None]] = {}
+    for site_id in settings_by_site_id.keys() | ratings_by_site_id.keys():
+        setting = settings_by_site_id.get(site_id)
+        rating = ratings_by_site_id.get(site_id)
+        max_var = _first_set_value("max_var", setting, rating)
+        max_var_neg = _first_set_value("max_var_neg", setting, rating)
+        if max_var_neg is None:
+            max_var_neg = max_var
+        if max_var is None and max_var_neg is None:
+            continue
+        limits_by_site_id[site_id] = (
+            None if max_var is None else abs(max_var),
+            None if max_var_neg is None else abs(max_var_neg),
+        )
+
+    if not limits_by_site_id:
+        return None
+
+    response = await session.execute(
+        select(SiteReadingType).where(
+            SiteReadingType.uom == UomType.REACTIVE_POWER_VAR,
+            SiteReadingType.site_id.in_(limits_by_site_id.keys()),
+        )
+    )
+    site_reading_types = response.scalars().all()
+
+    out_of_range_count = 0
+    for srt in site_reading_types:
+        max_var, max_var_neg = limits_by_site_id[srt.site_id]
+        readings = await get_site_readings(session, srt)
+        for reading in readings:
+            reactive_power = reading.value * 10**srt.power_of_ten_multiplier
+            if max_var is not None and reactive_power > REACTIVE_POWER_MAX_VAR_BUFFER * max_var:
+                out_of_range_count += 1
+            elif max_var_neg is not None and reactive_power < -REACTIVE_POWER_MAX_VAR_BUFFER * max_var_neg:
+                out_of_range_count += 1
+
+    if out_of_range_count > 0:
+        return WarningEntry(
+            type="readings.reactive-power-exceeds-max-var",
+            description="Reactive power readings received exceed the DER's reactive power limits",
+            message=(
+                f"{out_of_range_count} reactive power readings received exceed {REACTIVE_POWER_MAX_VAR_BUFFER}x the "
+                "DER's reactive power limits - setMaxVar (positive) / setMaxVarNeg (negative) from DERSettings, or "
+                "rtgMaxVar / rtgMaxVarNeg from DERCapability where those settings aren't set. Uncontrolled load at "
+                "the site may cause site readings to exceed these limits, which is acceptable - otherwise, please "
+                "ensure that your client is accurately reporting reactive power and its DER limits."
+            ),
+            timestamp=datetime.now(UTC),
+        )
+
+
+async def _analyse_frequency_out_of_range(session: AsyncSession) -> WarningEntry | None:
+    """Flags if any frequency readings received during the test fall outside the Australian operational frequency
+    tolerance band of FREQUENCY_MIN_HZ to FREQUENCY_MAX_HZ (50Hz nominal)."""
+    response = await session.execute(select(SiteReadingType).where(SiteReadingType.uom == UomType.FREQUENCY_HZ))
+    site_reading_types = response.scalars().all()
+
+    out_of_range_count = 0
+    for srt in site_reading_types:
+        readings = await get_site_readings(session, srt)
+        for reading in readings:
+            frequency = reading.value * 10**srt.power_of_ten_multiplier
+            if frequency < FREQUENCY_MIN_HZ or frequency > FREQUENCY_MAX_HZ:
+                out_of_range_count += 1
+
+    if out_of_range_count > 0:
+        return WarningEntry(
+            type="readings.frequency-out-of-range",
+            description="Frequency readings received fall outside the nominal Australian range",
+            message=(
+                f"{out_of_range_count} frequency readings received fall outside the nominal Australian "
+                f"{FREQUENCY_MIN_HZ:g}Hz to {FREQUENCY_MAX_HZ:g}Hz range (50Hz nominal). Please ensure that your "
+                "client is accurately reporting frequency (including the power of ten multiplier) and that there is "
+                "a good reason for this."
+            ),
+            timestamp=datetime.now(UTC),
+        )
+
+
 async def _analyse_missing_intervals(session: AsyncSession) -> WarningEntry | None:
     """Flags reading types with large gaps between their first and last reading.
 
@@ -337,7 +453,9 @@ POST_TEST_ANALYSERS: list[PostTestAnalyser] = [
     _analyse_der_settings_varied,
     _analyse_reading_type_varied,
     _analyse_active_power_exceeds_max_w,
+    _analyse_reactive_power_exceeds_max_var,
     _analyse_voltage_out_of_range,
+    _analyse_frequency_out_of_range,
     _analyse_voltage_phase_count_mismatch,
     _analyse_missing_intervals,
     _analyse_duplicate_readings,
