@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from assertical.asserts.time import assert_nowish
@@ -559,23 +560,22 @@ def test_analyse_frequency_out_of_range_is_registered():
     assert _analyse_frequency_out_of_range in POST_TEST_ANALYSERS
 
 
-def _der_setting(site_id: int, **kwargs) -> SiteDERSetting:
-    fields = {
-        "max_var_value": None,
-        "max_var_multiplier": None,
-        "max_var_neg_value": None,
-        "max_var_neg_multiplier": None,
-    } | kwargs
+# Reactive power limits all unset - tests then set only the fields they care about
+_NO_VAR_LIMITS: dict[str, Any] = {
+    "max_var_value": None,
+    "max_var_multiplier": None,
+    "max_var_neg_value": None,
+    "max_var_neg_multiplier": None,
+}
+
+
+def _der_setting(site_id: int, **kwargs: Any) -> SiteDERSetting:
+    fields: dict[str, Any] = _NO_VAR_LIMITS | kwargs
     return generate_class_instance(SiteDERSetting, seed=202, site_id=site_id, **fields)
 
 
-def _der_rating(site_id: int, **kwargs) -> SiteDERRating:
-    fields = {
-        "max_var_value": None,
-        "max_var_multiplier": None,
-        "max_var_neg_value": None,
-        "max_var_neg_multiplier": None,
-    } | kwargs
+def _der_rating(site_id: int, **kwargs: Any) -> SiteDERRating:
+    fields: dict[str, Any] = _NO_VAR_LIMITS | kwargs
     return generate_class_instance(SiteDERRating, seed=303, site_id=site_id, **fields)
 
 
