@@ -7,7 +7,7 @@ from assertical.fixtures.postgres import generate_async_session
 from cactus_schema.runner import WarningEntry
 from envoy.server.model.archive.site import ArchiveSiteDERSetting
 from envoy.server.model.archive.site_reading import ArchiveSiteReading, ArchiveSiteReadingType
-from envoy.server.model.site import Site, SiteDERSetting
+from envoy.server.model.site import Site, SiteDERRating, SiteDERSetting
 from envoy.server.model.site_reading import SiteReading, SiteReadingType
 from envoy_schema.server.schema.sep2.types import DataQualifierType, KindType, PhaseCode, UomType
 from sqlalchemy import inspect
@@ -18,7 +18,9 @@ from cactus_runner.app.warning import (
     _analyse_active_power_exceeds_max_w,
     _analyse_der_settings_varied,
     _analyse_duplicate_readings,
+    _analyse_frequency_out_of_range,
     _analyse_missing_intervals,
+    _analyse_reactive_power_exceeds_max_var,
     _analyse_reading_type_varied,
     _analyse_voltage_out_of_range,
     _analyse_voltage_phase_count_mismatch,
@@ -493,6 +495,185 @@ async def test_analyse_voltage_out_of_range_warns_and_counts_across_reading_type
 
 def test_analyse_voltage_out_of_range_is_registered():
     assert _analyse_voltage_out_of_range in POST_TEST_ANALYSERS
+
+
+async def _create_uom_readings(session, site, seed: int, uom: UomType, power_of_ten_multiplier: int, values: list[int]):
+    srt = generate_class_instance(
+        SiteReadingType,
+        seed=seed,
+        site=site,
+        aggregator_id=1,
+        uom=uom,
+        power_of_ten_multiplier=power_of_ten_multiplier,
+    )
+    session.add(srt)
+    await session.flush()
+    for i, value in enumerate(values):
+        session.add(generate_class_instance(SiteReading, seed=seed + i + 1, site_reading_type=srt, value=value))
+
+
+@pytest.mark.anyio
+async def test_analyse_frequency_out_of_range_no_warning_when_all_within_range(pg_base_config):
+    async with generate_async_session(pg_base_config) as session:
+        site = generate_class_instance(Site, nmi_checksum=None, seed=101, aggregator_id=1)
+        session.add(site)
+        await session.flush()
+
+        # 49Hz and 51Hz are the inclusive boundaries of the range
+        await _create_uom_readings(session, site, 1000, UomType.FREQUENCY_HZ, -2, [4900, 5000, 5100])
+        await session.commit()
+
+    async with generate_async_session(pg_base_config) as session:
+        assert await _analyse_frequency_out_of_range(session) is None
+
+
+@pytest.mark.anyio
+async def test_analyse_frequency_out_of_range_warns_and_counts_across_reading_types(pg_base_config):
+    active_test_procedure = _make_active_test_procedure()
+
+    async with generate_async_session(pg_base_config) as session:
+        site = generate_class_instance(Site, nmi_checksum=None, seed=101, aggregator_id=1)
+        session.add(site)
+        await session.flush()
+
+        # 48.99Hz and 51.01Hz are out of range, 50Hz is fine
+        await _create_uom_readings(session, site, 1000, UomType.FREQUENCY_HZ, -2, [4899, 5000, 5101])
+        # Forgot the multiplier - 5000 Hz is out of range. 50Hz is fine
+        await _create_uom_readings(session, site, 2000, UomType.FREQUENCY_HZ, 0, [5000, 50])
+        # A non-frequency reading type must be ignored entirely
+        await _create_uom_readings(session, site, 3000, UomType.VOLTAGE, 0, [1000000])
+        await session.commit()
+
+    async with generate_async_session(pg_base_config) as session:
+        warning = await _analyse_frequency_out_of_range(session)
+
+    assert warning is not None
+    append_warnings([warning], active_test_procedure)
+    assert list(active_test_procedure.warnings.keys()) == ["readings.frequency-out-of-range"]
+    message = active_test_procedure.warnings["readings.frequency-out-of-range"].message
+    assert "3 frequency readings" in message
+    assert "49Hz to 51Hz" in message
+
+
+def test_analyse_frequency_out_of_range_is_registered():
+    assert _analyse_frequency_out_of_range in POST_TEST_ANALYSERS
+
+
+def _der_setting(site_id: int, **kwargs) -> SiteDERSetting:
+    fields = {
+        "max_var_value": None,
+        "max_var_multiplier": None,
+        "max_var_neg_value": None,
+        "max_var_neg_multiplier": None,
+    } | kwargs
+    return generate_class_instance(SiteDERSetting, seed=202, site_id=site_id, **fields)
+
+
+def _der_rating(site_id: int, **kwargs) -> SiteDERRating:
+    fields = {
+        "max_var_value": None,
+        "max_var_multiplier": None,
+        "max_var_neg_value": None,
+        "max_var_neg_multiplier": None,
+    } | kwargs
+    return generate_class_instance(SiteDERRating, seed=303, site_id=site_id, **fields)
+
+
+@pytest.mark.parametrize(
+    "setting_kwargs, rating_kwargs, values, expected_count",
+    [
+        # Nothing set anywhere - no limit to check against
+        ({}, {}, [1000000, -1000000], None),
+        (None, None, [1000000, -1000000], None),
+        # setMaxVar only - negative limit defaults to positive. 1.25 buffer -> +/-2500 inclusive
+        ({"max_var_value": 2000, "max_var_multiplier": 0}, {}, [2500, -2500, 0], None),
+        ({"max_var_value": 2000, "max_var_multiplier": 0}, None, [2501, -2501, 0], 2),
+        # Multiplier is applied to the limit (2kvar)
+        ({"max_var_value": 2, "max_var_multiplier": 3}, None, [2501, 2500], 1),
+        # setMaxVarNeg applies to the negative direction only - either sign convention accepted
+        (
+            {"max_var_value": 2000, "max_var_multiplier": 0, "max_var_neg_value": 1000, "max_var_neg_multiplier": 0},
+            None,
+            [2500, -1250, -1251],
+            1,
+        ),
+        (
+            {"max_var_value": 2000, "max_var_multiplier": 0, "max_var_neg_value": -1000, "max_var_neg_multiplier": 0},
+            None,
+            [2500, -1250, -1251],
+            1,
+        ),
+        # setMaxVarNeg only - positive direction is unchecked
+        ({"max_var_neg_value": 1000, "max_var_neg_multiplier": 0}, None, [1000000, -1251], 1),
+        # Falls back to DERCapability when DERSettings isn't set
+        (None, {"max_var_value": 2000, "max_var_multiplier": 0}, [2501, -2501, 0], 2),
+        ({}, {"max_var_value": 2000, "max_var_multiplier": 0}, [2501, -2501, 0], 2),
+        # DERSettings takes precedence over DERCapability (per field)
+        (
+            {"max_var_value": 4000, "max_var_multiplier": 0},
+            {"max_var_value": 2000, "max_var_multiplier": 0},
+            [4000],
+            None,
+        ),
+        (
+            {"max_var_value": 4000, "max_var_multiplier": 0},
+            {"max_var_value": 8000, "max_var_multiplier": 0, "max_var_neg_value": 1000, "max_var_neg_multiplier": 0},
+            [5000, -1250, -1251],
+            1,
+        ),
+    ],
+)
+@pytest.mark.anyio
+async def test_analyse_reactive_power_exceeds_max_var(
+    pg_base_config, setting_kwargs, rating_kwargs, values, expected_count
+):
+    async with generate_async_session(pg_base_config) as session:
+        site = generate_class_instance(Site, nmi_checksum=None, seed=101, aggregator_id=1)
+        session.add(site)
+        await session.flush()
+
+        if setting_kwargs is not None:
+            site.site_der_setting = _der_setting(site.site_id, **setting_kwargs)
+        if rating_kwargs is not None:
+            site.site_der_rating = _der_rating(site.site_id, **rating_kwargs)
+
+        await _create_uom_readings(session, site, 1000, UomType.REACTIVE_POWER_VAR, 0, values)
+        # A non-reactive-power reading type must be ignored entirely
+        await _create_uom_readings(session, site, 2000, UomType.REAL_POWER_WATT, 0, [1000000])
+        await session.commit()
+
+    async with generate_async_session(pg_base_config) as session:
+        warning = await _analyse_reactive_power_exceeds_max_var(session)
+
+    if expected_count is None:
+        assert warning is None
+    else:
+        assert warning is not None
+        assert warning.type == "readings.reactive-power-exceeds-max-var"
+        assert f"{expected_count} reactive power readings" in warning.message
+
+
+@pytest.mark.anyio
+async def test_analyse_reactive_power_exceeds_max_var_applies_reading_multiplier(pg_base_config):
+    async with generate_async_session(pg_base_config) as session:
+        site = generate_class_instance(Site, nmi_checksum=None, seed=101, aggregator_id=1)
+        session.add(site)
+        await session.flush()
+        site.site_der_setting = _der_setting(site.site_id, max_var_value=2000, max_var_multiplier=0)
+
+        # tenths of a var: 25010 -> 2501var (over), 25000 -> 2500var (ok)
+        await _create_uom_readings(session, site, 1000, UomType.REACTIVE_POWER_VAR, -1, [25010, 25000])
+        await session.commit()
+
+    async with generate_async_session(pg_base_config) as session:
+        warning = await _analyse_reactive_power_exceeds_max_var(session)
+
+    assert warning is not None
+    assert "1 reactive power readings" in warning.message
+
+
+def test_analyse_reactive_power_exceeds_max_var_is_registered():
+    assert _analyse_reactive_power_exceeds_max_var in POST_TEST_ANALYSERS
 
 
 SITE = ReadingLocation.SITE_READING
