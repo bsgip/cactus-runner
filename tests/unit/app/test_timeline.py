@@ -23,13 +23,13 @@ from cactus_runner.app.timeline import (
     TimelineDataStream,
     decimal_to_watts,
     duration_to_label,
+    flow_direction_sign,
     generate_control_data_streams,
     generate_default_control_data_streams,
     generate_offset_watt_values,
     generate_readings_data_stream,
     generate_timeline,
     highest_priority_entity,
-    import_positive_sign,
     pow10_to_watts,
     reading_to_watts,
 )
@@ -642,27 +642,68 @@ async def test_generate_readings_data_stream_partial_phase(mock_get_csip_aus_sit
 
 
 @pytest.mark.parametrize(
-    "flow_direction, location, expected",
+    "flow_direction, expected",
     [
-        (FlowDirectionType.FORWARD, ReadingLocation.SITE_READING, 1),
-        (FlowDirectionType.FORWARD, ReadingLocation.DEVICE_READING, 1),
-        (FlowDirectionType.REVERSE, ReadingLocation.SITE_READING, -1),
-        (FlowDirectionType.REVERSE, ReadingLocation.DEVICE_READING, -1),
-        (FlowDirectionType.NOT_APPLICABLE, ReadingLocation.SITE_READING, 1),  # load convention
-        (FlowDirectionType.NOT_APPLICABLE, ReadingLocation.DEVICE_READING, -1),  # generator convention
+        (FlowDirectionType.FORWARD, 1),
+        (FlowDirectionType.REVERSE, -1),
+        (FlowDirectionType.NOT_APPLICABLE, 1),  # unset is treated the same as FORWARD
     ],
 )
-def test_import_positive_sign(flow_direction, location, expected):
-    assert import_positive_sign(flow_direction, location) == expected
+def test_flow_direction_sign(flow_direction, expected):
+    assert flow_direction_sign(flow_direction) == expected
+
+
+@pytest.mark.parametrize("location", [ReadingLocation.SITE_READING, ReadingLocation.DEVICE_READING])
+@pytest.mark.parametrize(
+    "flow_direction, raw_value, expected",
+    [
+        (FlowDirectionType.FORWARD, 18005, 18005),
+        (FlowDirectionType.FORWARD, -16063, -16063),
+        (FlowDirectionType.NOT_APPLICABLE, 18005, 18005),
+        (FlowDirectionType.NOT_APPLICABLE, -16063, -16063),
+        (FlowDirectionType.REVERSE, 18005, -18005),
+        (FlowDirectionType.REVERSE, -16063, 16063),
+    ],
+)
+@mock.patch("cactus_runner.app.timeline.get_csip_aus_site_reading_types_active_site")
+@pytest.mark.asyncio
+async def test_generate_readings_data_stream_sign_ignores_location(
+    mock_get_csip_aus_site_reading_types: mock.MagicMock,
+    location: ReadingLocation,
+    flow_direction: FlowDirectionType,
+    raw_value: int,
+    expected: int,
+):
+    """Only the reading value and flowDirection determine the charted sign - the site/device location has no impact.
+    eg: a DER reporting generation positive with flowDirection FORWARD must remain positive"""
+    mock_backend = mock.Mock(spec=RunnerBackend)
+    srt = _power_srt(1, "1", flow_direction=flow_direction)
+    mock_get_csip_aus_site_reading_types.return_value = [srt]
+    mock_backend.get_site_readings.return_value = [
+        generate_class_instance(
+            dtos.SiteReading,
+            seed=101,
+            site_reading_type_id=srt.site_reading_type_id,
+            value=raw_value,
+            time_period_start=BASIS,
+            time_period_duration=timedelta(seconds=5),
+        )
+    ]
+
+    result = await generate_readings_data_stream(
+        mock_backend, "Power", location, BASIS, BASIS + timedelta(seconds=10), 5
+    )
+
+    assert result.offset_watt_values == [expected, None]
 
 
 @mock.patch("cactus_runner.app.timeline.get_csip_aus_site_reading_types_active_site")
 @pytest.mark.asyncio
-async def test_generate_readings_data_stream_net_and_phases_device_reverse(
+async def test_generate_readings_data_stream_net_and_phases_device_unset_flow_direction(
     mock_get_csip_aus_site_reading_types: mock.MagicMock,
 ):
     """A DER reporting net + per-phase generation (no flowDirection) is charted from the net value only - not summed
-    with its phases - and negated to import positive (generator convention applies when flowDirection is absent)."""
+    with its phases - and passed through as reported (an unset flowDirection doesn't change the sign)."""
     interval_seconds = 5
     mock_backend = mock.Mock(spec=RunnerBackend)
     net = _power_srt(1, "1", flow_direction=FlowDirectionType.NOT_APPLICABLE)
@@ -692,7 +733,7 @@ async def test_generate_readings_data_stream_net_and_phases_device_reverse(
         mock_backend, "Device", ReadingLocation.DEVICE_READING, BASIS, BASIS + timedelta(seconds=10), interval_seconds
     )
 
-    assert result.offset_watt_values == [-3000, None]
+    assert result.offset_watt_values == [3000, None]
     mock_backend.get_site_readings.assert_called_once_with(
         site_reading_type_ids=[net.site_reading_type_id], start_time=BASIS, end_time=BASIS + timedelta(seconds=10)
     )
