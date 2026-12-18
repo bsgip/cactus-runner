@@ -181,16 +181,12 @@ def generate_offset_watt_values(
     return fetched_data
 
 
-def import_positive_sign(flow_direction: int, location: ReadingLocation) -> int:
-    """The multiplier that converts a real power reading to import positive watts. Per the CSIP-AUS client test
-    procedures, a set flowDirection determines the sign (FORWARD is delivered to the customer - import positive, REVERSE
-    is received from the customer - export positive). If absent, the CSIP-AUS conventions apply: load convention at the
-    site (import positive) and generator convention at the DER (generation positive)."""
-    if flow_direction == FlowDirectionType.FORWARD:
-        return 1
-    if flow_direction == FlowDirectionType.REVERSE:
-        return -1
-    return 1 if location == ReadingLocation.SITE_READING else -1
+def flow_direction_sign(flow_direction: int) -> int:
+    """The multiplier applied to a real power reading based solely on its flowDirection. The reading location
+    (site/device) has no bearing on the sign - clients are required to report site readings import positive and device
+    readings generation positive, so values are passed through as reported unless flowDirection is REVERSE (received
+    from the customer), which inverts them. A missing/unset flowDirection is treated the same as FORWARD."""
+    return -1 if flow_direction == FlowDirectionType.REVERSE else 1
 
 
 async def generate_readings_data_stream(
@@ -218,7 +214,7 @@ async def generate_readings_data_stream(
             for r in readings
             if r.time_period_duration > timedelta(0)
         )
-        sign = import_positive_sign(srt.flow_direction, location)
+        sign = flow_direction_sign(srt.flow_direction)
         per_srt_values.append(
             generate_offset_watt_values(
                 tree,
